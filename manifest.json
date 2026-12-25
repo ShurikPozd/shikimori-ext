@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Шики рядом",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Узнаёт аниме на странице, показывает карточку Шикимори и сама отмечает досмотренные серии.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkUeuhSzVUR8NvAiVR/w2RP3jeq0XXqD3KHUBWhaiQas7TML9yl/auvgalqciqNyI8A8m4nwnCcFrYRVfW9Eky4IWOSjgtaFSvSPNv7uNctrcnv6DRaKcu+RVbssrtV28VQtVpnhKfpPlIXI32Oo8XcfmbDihznNr0QTjvMnS1MFchCFKLj4VpZeqKIIHwKJIo/SHYK3zmOL25ZGvUAEU2BnX0GMt9RzAn6Czm/FusE/9OEQNpWwPJWEHcgyzXuzdWOFweMDCQGH3Fa1g64h3tTVErlVJLpIhqs/SOMNefcrcxAWyyG2DKQl0+BEIVN1uReC6rKgLLQqIWl3aoSEmDQIDAQAB",
   "minimum_chrome_version": "123",

@@ -179,6 +179,14 @@ try {
   await p.close();
 
   console.log("— вход");
+  // настоящее окошко, а не вкладка: его ширину Chrome берёт из самой страницы
+  await ev(sw, "chrome.action.openPopup()");
+  const box = await until(async () => (await b.send("Target.getTargets")).targetInfos.find((x) => x.type === "page" && x.url.endsWith("/popup/popup.html")));
+  t = (await b.send("Target.attachToTarget", { targetId: box.targetId, flatten: true })).sessionId;
+  await until(() => ev(t, "!!document.querySelector('section')")); await sleep(500);
+  const wide = await ev(t, "({w:innerWidth,body:document.body.offsetWidth,over:[...document.querySelectorAll('.tabs button')].some(b=>b.scrollWidth>b.clientWidth)})");
+  ok("окошко нужной ширины, вкладки не налезают", wide.body === 440 && wide.w >= 440 && !wide.over, wide);
+  await b.send("Target.closeTarget", { targetId: box.targetId }).catch(() => {}); await sleep(300);
   q = await pop();
   ok("в окошке кнопка к шагам", /Показать шаги/.test(await ev(q.sid, "document.querySelector('.main')?.textContent")));
   await shot(q.sid, "popup-start");

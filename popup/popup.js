@@ -153,6 +153,7 @@ function options() {
 }
 let typed = {};
 const TAB = location.search === "?tab";
+document.documentElement.classList.toggle("tab", TAB);
 function login() {
   const m = st.me;
   const field = (v) => {
@@ -200,17 +201,16 @@ function login() {
 }
 function draw() {
   const keep = document.activeElement?.id;
-  const y = document.querySelector(".scroll")?.scrollTop;
+  const y = document.documentElement.scrollTop;
   const T = [["go", "Продолжить"], ["log", "Журнал"], ["set", "Настройки"]];
   const body = { go, log, set: options }[st.tab]();
   app.replaceChildren(
     h("header", null, h("h1", null, "Шики рядом"), st.me.user ? h("a", { href: `https://shikimori.io/${encodeURIComponent(st.me.user.name)}/list/anime`, target: "_blank", rel: "noopener noreferrer" }, "Мой список") : null),
-    h("div.tabs", { role: "tablist" }, T.map(([k, t]) => h("button", { id: "t-" + k, role: "tab", "aria-selected": String(st.tab === k), onclick: () => ((st.tab = k), draw(), load()) }, t))),
+    h("div.tabs", { role: "tablist" }, T.map(([k, t]) => h("button", { id: "t-" + k, role: "tab", "aria-selected": String(st.tab === k), onclick: () => ((st.tab = k), (document.documentElement.scrollTop = 0), draw(), load()) }, t))),
     h("section", null, st.error ? h("p.err", { role: "alert" }, st.error) : null, body)
   );
   if (keep) document.getElementById(keep)?.focus();
-  const sc = document.querySelector(".scroll");
-  if (sc && y) sc.scrollTop = y;
+  if (y) document.documentElement.scrollTop = y;
 }
 (async () => {
   let cmd;
