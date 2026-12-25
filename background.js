@@ -636,6 +636,56 @@ async function watching(fresh) {
 }
 const fresh = (x) => (x.anime.status === "ongoing" ? Math.max(0, (x.anime.episodesAired || 0) - x.rate.episodes) : 0);
 
+// ---------- перейти на уже открытую вкладку ----------
+const SHIKI = /^(www\.)?shikimori\.\w+$/;
+/** Одинаковый ключ — та же страница. На Шикимори имя в адресе аниме бывает разным, важен номер. */
+function tabKey(url) {
+  try {
+    const u = new URL(url);
+    if (SHIKI.test(u.hostname)) {
+      const m = /^\/animes\/[a-z]*(\d+)[^/]*\/?$/.exec(u.pathname);
+      if (m) return "anime " + m[1];
+      const l = /^\/([^/]+)\/list\/anime(\/|$)/.exec(u.pathname);
+      if (l) return "list " + l[1].toLowerCase();
+    }
+    // якорь обычно лишь место на странице, но бывает и адресом: #/anime/5
+    return u.host.replace(/^www\./, "") + u.pathname.replace(/\/+$/, "") + u.search + (/^#[!/]/.test(u.hash) ? u.hash : "");
+  } catch {
+    return "";
+  }
+}
+/** from: где смотрели в прошлый раз; id: аниме, которое ищем на этом сайте; near: сразу показать карточку. */
+async function openTab({ url, from, id, near }, sender) {
+  if (!/^https?:\/\//.test(url || "")) throw new ApiError("bad", "Непонятная ссылка");
+  const here = sender.tab;
+  const tabs = (await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] }))
+    .filter((t) => t.id !== here?.id && t.incognito === !!here?.incognito)
+    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  const by = (u) => u && tabs.find((t) => tabKey(t.url) === tabKey(u));
+  let hit = by(url);
+  let go = null;
+  // серию досмотрели: в той же вкладке включаем следующую
+  if (!hit && (hit = by(from))) go = url;
+  const { hostname } = new URL(url);
+  if (!hit && id && !SHIKI.test(hostname)) {
+    const bare = (h) => h.replace(/^www\./, "");
+    const same = tabs.filter((t) => !t.discarded && bare(new URL(t.url).hostname) === bare(hostname));
+    const states = await Promise.all(same.map((t) => Promise.race([chrome.tabs.sendMessage(t.id, { t: "state" }, { frameId: 0 }).catch(() => null), new Promise((r) => setTimeout(r, 500))])));
+    hit = same[states.findIndex((s) => s?.id && String(s.id) === String(id))];
+  }
+  const full = near ? url + "#shiki-near" : url;
+  if (!hit) {
+    const own = !here || here.url?.startsWith(chrome.runtime.getURL(""));
+    await chrome.tabs.create({ url: full, ...(own ? {} : { index: here.index + 1, openerTabId: here.id, windowId: here.windowId }) });
+    return "new";
+  }
+  await chrome.tabs.update(hit.id, { active: true, ...(go ? { url: go } : {}) });
+  await chrome.windows.update(hit.windowId, { focused: true });
+  // вкладка могла спать: тогда карточку покажет сама страница, когда загрузится
+  if (near) await chrome.tabs.sendMessage(hit.id, { t: "show" }, { frameId: 0 }).catch(() => chrome.tabs.update(hit.id, { url: full }));
+  return "old";
+}
+
 // ---------- начало титров ----------
 async function ending({ id, ep, dur }) {
   if (!(ep > 0) || !(dur > 0)) return null;
@@ -711,6 +761,7 @@ const API = {
     await sync.set({ appUrl: url.origin + url.pathname });
     return user.name;
   },
+  open: openTab,
   /** Аниме назвали посреди серии: плееры этой вкладки пусть спросят ещё раз. */
   again: (m, sender) => chrome.tabs.sendMessage(sender.tab.id, { t: "again" }).then(() => null, () => null),
 };

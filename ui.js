@@ -136,6 +136,13 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
       this.pill = h("button.pill.off", { onclick: () => act.toggle() });
       this.root = h("div.r", null, this.toasts, this.cardBox, this.pill);
       this.shadow.append(this.root);
+      // ссылка уже открыта в другой вкладке — переходим туда. С Ctrl, Cmd или Shift всё как обычно
+      this.root.addEventListener("click", (e) => {
+        const a = e.target.closest?.('a[target="_blank"]');
+        if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        act.open(a.href);
+      });
       // буквы и пробел в поле поиска не должны управлять плеером сайта
       for (const n of ["keydown", "keyup", "keypress"])
         this.root.addEventListener(n, (e) => {

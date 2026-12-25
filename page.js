@@ -36,6 +36,7 @@
 
   // ---------- кнопка и карточка ----------
   const act = {
+    open: (url) => void ask("open", { url, id: s.anime?.id }).catch(() => window.open(url, "_blank", "noopener")),
     toggle: () => (open ? act.close() : show()),
     close() {
       open = false;
@@ -562,7 +563,7 @@
     if (m.t === "toggle") act.toggle();
     else if (m.t === "show") show();
     else if (m.t === "auth" && s.anime) void refreshRate(0);
-    else if (m.t === "state") reply({ host, on: allowed(), verdict: s.verdict || "", title: s.anime ? title(s.anime) : "", poster: s.anime?.poster });
+    else if (m.t === "state") reply({ host, id: s.anime?.id, on: allowed(), verdict: s.verdict || "", title: s.anime ? title(s.anime) : "", poster: s.anime?.poster });
   };
   chrome.runtime.onMessage.addListener(onMessage);
   const onStore = (ch, area) => {

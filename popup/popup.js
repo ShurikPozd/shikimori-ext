@@ -36,6 +36,17 @@ const soon = (iso) => {
 const STATUS = { watching: "Смотрю", planned: "В планах", completed: "Просмотрено", rewatching: "Пересматриваю", on_hold: "Отложено", dropped: "Брошено" };
 const st = { tab: "go", me: null, page: null, tabId: null, list: null, journal: null, error: "", busy: false };
 
+/** Уже открытую вкладку показываем, а не плодим вторую такую же. */
+async function open(url, more) {
+  await ask("open", { url, ...more }).catch(() => chrome.tabs.create({ url }));
+  if (!TAB) close();
+}
+app.addEventListener("click", (e) => {
+  const a = e.target.closest('a[target="_blank"]');
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  void open(a.href);
+});
 async function pageState() {
   try {
     const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -99,7 +110,7 @@ function go() {
                 null,
                 img(x.anime.poster),
                 h("a.t", { href: `https://shikimori.io/animes/${x.anime.id}`, target: "_blank", rel: "noopener noreferrer" }, h("b", null, x.anime.russian || x.anime.name), h("span.mut", null, waits ? (soon(x.anime.nextEpisodeAt) ? `Серия ${n} выйдет ${soon(x.anime.nextEpisodeAt)} в Японии` : "Ждём следующую серию") : `Серия ${n}${x.anime.episodes ? ` из ${x.anime.episodes}` : ""}`, x.last ? `, ${x.last.h}` : ""), x.fresh ? h("div.mut", null, x.fresh === 1 ? "Вышла новая серия" : `Вышло серий: ${x.anime.episodesAired}`) : null, all ? h("div.bar", { "aria-hidden": "true" }, x.fresh ? h("i.out", { style: part(x.anime.episodesAired) }) : null, h("i", { style: part(x.rate.episodes) })) : null),
-                url ? h("button", { onclick: () => (chrome.tabs.create({ url }), close()) }, "Открыть") : h("button", { onclick: () => (chrome.tabs.create({ url: `https://shikimori.io/animes/${x.anime.id}#shiki-near` }), close()) }, "Где смотреть")
+                url ? h("button", { onclick: () => open(url, { from: x.last.u, id: x.anime.id }) }, "Открыть") : h("button", { onclick: () => open(`https://shikimori.io/animes/${x.anime.id}`, { near: true }) }, "Где смотреть")
               );
             })
         )

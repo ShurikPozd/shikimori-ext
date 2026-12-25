@@ -435,6 +435,40 @@ try {
   await p.close();
   await ev(sw, "globalThis.fetch=realFetch;sync.remove('last');1");
 
+  console.log("— уже открытая вкладка");
+  const shiki = await open("/animes/64534-koori", { host: "shikimori.test" });
+  const site = await open("/tv/5633-wall-2.html"); await until(() => pill(site.sid)); await until(() => pill(shiki.sid));
+  const siteUrl = await ev(site.sid, "location.href");
+  const other = await open("/oauth/applications/6/edit", { host: "shikimori.test" });
+  // без экрана каждая страница живёт в своём окне: собираем их в одно
+  const win = await ev(sw, "chrome.tabs.query({url:'http://*/*'}).then(async a=>{const w=a[0].windowId;await chrome.tabs.move(a.slice(1).map(t=>t.id),{windowId:w,index:-1});return w})");
+  const tabs = () => ev(sw, `chrome.tabs.query({}).then(a=>({n:a.length,at:a.find(t=>t.active&&t.windowId===${win})?.url}))`);
+  const go = async (m) => { const n = (await tabs()).n; const r = await ev(sw, `openTab(${JSON.stringify(m)},{})`); await sleep(300); const t = await tabs(); return { r, more: t.n - n, at: t.at }; };
+  t = await go({ url: siteUrl + "#player" });
+  ok("тот же адрес — переходим, новой вкладки нет", t.r === "old" && t.more === 0 && t.at === siteUrl, t);
+  t = await go({ url: "https://shikimori.io/animes/z64534-other-name", near: true });
+  ok("Шикимори узнаём по номеру аниме", t.r === "old" && t.more === 0 && /shikimori\.test.*64534/.test(t.at), t);
+  ok("и карточка сразу раскрыта", await until(() => ui(shiki.sid, "!!vis('.card')")));
+  t = await go({ url: new URL("/search?q=wall", siteUrl).href, id: "64534" });
+  ok("другая страница сайта, но то же аниме — эта вкладка", t.r === "old" && t.at === siteUrl, t);
+  await ui(site.sid, "vis('.pill').click()"); await until(() => ui(site.sid, "!!vis('a[target=_blank]')"));
+  const before = (await tabs()).n;
+  await ui(site.sid, "vis('a[target=_blank]').click()"); await sleep(700);
+  t = await tabs();
+  ok("ссылка в карточке ведёт в открытую вкладку", t.n === before && /shikimori\.test.*64534/.test(t.at), t);
+  await go({ url: "https://shikimori.io/animes/64534" });
+  q = await pop(); await until(() => ev(q.sid, "!!document.querySelector('.it button')"));
+  const label = await ev(q.sid, "(()=>{const b=document.querySelector('.it button');b.click();return b.textContent})()"); await sleep(900);
+  t = await tabs();
+  ok("«Открыть» в окошке ведёт в открытую вкладку", label === "Открыть" && t.n === before && t.at === siteUrl, [label, before, t]);
+  const nextUrl = siteUrl + "?ep=6";
+  t = await go({ url: nextUrl, from: siteUrl, id: "64534" });
+  await until(async () => (await tabs()).at === nextUrl); t.at = (await tabs()).at;
+  ok("досмотренная серия: в той же вкладке следующая", t.r === "old" && t.more === 0 && t.at === nextUrl, t);
+  t = await go({ url: new URL("/search?q=none", siteUrl).href, id: "1" });
+  ok("другое аниме — новая вкладка", t.r === "new" && t.more === 1, t);
+  for (const x of [shiki, site, other]) await x.close();
+
   }
 
   if (PART === 4) {
