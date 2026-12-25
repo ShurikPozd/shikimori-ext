@@ -209,6 +209,8 @@ try {
   const login = /Готово, (.+?)!/.exec((await toast(p.sid)) || "")?.[1];
   ok("вход одной кнопкой через окно Шикимори с PKCE", login === "Тест", await toast(p.sid));
   await shot(p.sid, "connect-done");
+  await ui(p.sid, "vis('.toast .x').click()"); await sleep(200);
+  ok("сообщение закрывается крестиком", !(await toast(p.sid)), await toast(p.sid));
   t = await ev(sw, "Promise.all([sync.get(null),local.get('clientSecret')]).then(([s,l])=>({id:s.clientId?.length,url:s.appUrl,leak:JSON.stringify(s).includes('ssss'),secret:l.clientSecret?.length}))");
   ok("секрет только на этом компьютере", t.id === 64 && t.secret === 64 && !t.leak && /applications\/5\/edit$/.test(t.url), t);
   await p.close();
@@ -228,6 +230,14 @@ try {
   await until(() => toast(p.sid));
   ok("сообщение с отменой", /Серия 1 отмечена/.test(await toast(p.sid)), await toast(p.sid));
   await shot(p.sid, "toast");
+  // мышь на сообщении: время стоит, ушла — идёт с того же места, а не заново
+  const spot = await ui(p.sid, "(()=>{const b=vis('.toast').getBoundingClientRect();return {x:b.left+20,y:b.top+20}})()");
+  const strip = () => ui(p.sid, "(vis('.toast .time')?.getAnimations()[0]?.currentTime ?? -1)");
+  const mouse = (x, y) => b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, p.sid);
+  await mouse(spot.x, spot.y); await sleep(200);
+  const t1 = await strip(); await sleep(1000); const t2 = await strip();
+  await mouse(5, 5); await sleep(400); const t3 = await strip();
+  ok("мышь ставит таймер на паузу, дальше он идёт с того же места", t1 > 500 && Math.abs(t2 - t1) < 30 && t3 > t2 + 200 && t3 < t2 + 1500, [t1, t2, t3]);
   await press(p.sid, "Отменить");
   await until(() => rateOf(64534).episodes === 0);
   ok("«Отменить» вернуло как было", rateOf(64534).episodes === 0 && rateOf(64534).status === "planned", rateOf(64534));
@@ -474,7 +484,8 @@ try {
   q = await pop();
   await until(() => ev(q.sid, "document.querySelectorAll('.it').length===2"));
   t = await ev(q.sid, "document.body.innerText");
-  ok("«Продолжить»: серия, сайт, новые серии", /Серия 6 из 13, animejoy\.ru/.test(t) && /Новых серий: 3/.test(t), t);
+  ok("«Продолжить»: серия, сайт, сколько вышло", /Серия 6 из 13, animejoy\.ru/.test(t) && /Вышло серий: \d/.test(t), t);
+  ok("на значке нет цифр", (await ev(sw, "chrome.action.getBadgeText({})")) === "");
   await shot(q.sid, "popup-go");
   await ev(q.sid, "document.getElementById('t-log').click()"); await until(() => ev(q.sid, "/Серий: 3 → 4/.test(document.body.innerText)"));
   ok("журнал", /Серий: 3 → 4/.test(await ev(q.sid, "document.body.innerText")));
@@ -487,6 +498,25 @@ try {
   await shot(q.sid, "popup-set");
   await b.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] }, q.sid);
   await shot(q.sid, "popup-light");
+  await q.close();
+  // настоящее окошко с длинным списком: полоса прокрутки не должна закрывать правый край
+  await ev(sw, "local.get('watching').then(({watching:w})=>local.set({watching:{at:Date.now(),v:Array.from({length:14},(_,i)=>w.v[i%w.v.length])}}))");
+  p = await open("/tv/5633-wall-2.html"); await until(() => pill(p.sid));
+  await ev(sw, "chrome.action.openPopup()");
+  const long = await until(async () => (await b.send("Target.getTargets")).targetInfos.find((x) => x.type === "page" && x.url.endsWith("/popup/popup.html")));
+  t = (await b.send("Target.attachToTarget", { targetId: long.targetId, flatten: true })).sessionId;
+  await until(() => ev(t, "document.querySelectorAll('.it').length===14")); await sleep(400);
+  await shot(t, "popup-long");
+  ok("в окошке открытое аниме с постером", await ev(t, "!!document.querySelector('.now img')"));
+  await b.send("Target.closeTarget", { targetId: long.targetId }).catch(() => {});
+  await p.close();
+  // на Mac полоса отнимает место у самих 440 px; настоящее окошко так не сжать, поэтому вкладкой
+  q = await pop();
+  await b.send("Emulation.setDeviceMetricsOverride", { width: 440, height: 600, deviceScaleFactor: 1, mobile: false }, q.sid);
+  await until(() => ev(q.sid, "document.querySelectorAll('.it').length===14")); await sleep(400);
+  const edge = await ev(q.sid, "({see:document.documentElement.clientWidth,body:document.body.offsetWidth,right:Math.max(...[...document.querySelectorAll('header a,.it button')].map(e=>e.getBoundingClientRect().right))})");
+  ok("полоса прокрутки не закрывает правый край", edge.body === 440 && edge.see < 440 && edge.right <= edge.see - 12, edge);
+  await shot(q.sid, "popup-mac");
   await q.close();
   }
   ok("ошибок в консоли нет", !errors.length, errors.slice(0, 5));

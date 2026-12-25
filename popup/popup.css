@@ -1,10 +1,12 @@
 :root{color-scheme:light dark;--bg:light-dark(#fff,#1a262c);--ink:light-dark(#14212b,#e9f1f4);--mut:light-dark(#51626d,#a3b5bd);--line:light-dark(#d5dee2,#34454d);--sky:light-dark(#d9f0f9,#0d3542);--deep:light-dark(#0f4c5c,#8fd6e8);--hot:light-dark(#cf1d48,#ff7694);--on:light-dark(#fff,#10181c);--soft:light-dark(#eef6f9,#22313a)}
 *{box-sizing:border-box;min-width:0}
 /* окошко само подстраивается под страницу: ширина только жёсткая. На Mac оно открывается узким, и vw или медиазапросы сжали бы его */
+html{overflow-x:hidden}
 body{margin:0;width:440px;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI Variable Text","Segoe UI",-apple-system,system-ui,sans-serif}
 html.tab body{width:auto;max-width:760px;margin:auto}
-header{background:var(--sky);padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px}
-h1{font-size:20px;margin:0;font-weight:700}h2{font-size:18px;margin:0;font-weight:650}
+header{background:linear-gradient(100deg,var(--sky),color-mix(in srgb,var(--sky) 72%,var(--deep)));padding:14px 16px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px}
+header img{width:52px;height:52px;display:block}header .mut{color:color-mix(in srgb,var(--ink) 78%,transparent)}header a{color:var(--ink)}
+h1{font-size:21px;line-height:1.25;margin:0;font-weight:700}h2{font-size:18px;margin:0;font-weight:650}
 p{margin:0}
 button,input{font:inherit;color:inherit}
 button{background:none;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer}
@@ -18,13 +20,13 @@ button:hover{background:var(--soft)}button:active:not(:disabled){transform:scale
 ::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--deep) 45%,transparent);background-clip:content-box;border:3px solid transparent;border-radius:6px;min-height:44px}::-webkit-scrollbar-thumb:hover{background-color:var(--deep)}
 section{padding:14px 16px 18px;display:grid;gap:14px}
 .scroll{display:grid;gap:2px;margin:0 -8px}
-.it{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:12px;align-items:center;padding:7px 8px;border-radius:10px}
+.it{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:center;padding:7px 8px;border-radius:10px}
 .it:hover{background:var(--soft)}
-.it img,.it .no{width:48px;height:67px;object-fit:cover;border-radius:6px;background:var(--line);display:block}
+.it img,.it .no,.now img,.now .no{width:56px;height:78px;object-fit:cover;border-radius:6px;background:var(--line);display:block}
 .it b{display:block;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
-.mut{color:var(--mut);font-size:15px}.new{color:var(--hot);font-weight:600;font-size:15px}.err{color:var(--hot);font-weight:600}
+.mut{color:var(--mut);font-size:15px}.bar{position:relative;height:5px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:7px}.bar i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--deep)}.bar .out{opacity:.35}.err{color:var(--hot);font-weight:600}
 a{color:var(--deep);text-underline-offset:3px}a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
-.now{background:var(--soft);border-radius:12px;padding:12px;display:grid;gap:10px}
+.now{background:var(--soft);border-radius:12px;padding:12px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px}.now div{flex:1 1 120px}.now b{overflow-wrap:anywhere}
 .set{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;cursor:pointer}
 .set input{appearance:none;width:52px;height:30px;border-radius:15px;background:var(--mut);position:relative;margin:0;cursor:pointer;transition:background .15s}
 .set input::after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:var(--bg);left:3px;top:3px;transition:left .15s}.set input:checked{background:var(--hot)}.set input:checked::after{left:25px}

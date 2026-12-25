@@ -425,7 +425,7 @@
       ui.toast({ text: "Открываю окно Шикимори. Нажмите в нём «Разрешить»", ms: 0, connect: true });
       try {
         const name = await ask("connect", appKeys() || keys);
-        ui.toast({ text: `Готово, ${name}! Теперь серии отмечаются сами`, ms: 15000, connect: true });
+        ui.toast({ text: `Готово, ${name}! Теперь серии отмечаются сами`, ms: 8000, connect: true });
       } catch (e) {
         ui.toast({ text: e.message, ms: 0, connect: true, acts: [{ label: "Ещё раз", main: true, run: go }, { label: "Закрыть", no: true }] });
       }
@@ -562,7 +562,7 @@
     if (m.t === "toggle") act.toggle();
     else if (m.t === "show") show();
     else if (m.t === "auth" && s.anime) void refreshRate(0);
-    else if (m.t === "state") reply({ host, on: allowed(), verdict: s.verdict || "", title: s.anime ? title(s.anime) : "" });
+    else if (m.t === "state") reply({ host, on: allowed(), verdict: s.verdict || "", title: s.anime ? title(s.anime) : "", poster: s.anime?.poster });
   };
   chrome.runtime.onMessage.addListener(onMessage);
   const onStore = (ch, area) => {
@@ -613,7 +613,7 @@
   addEventListener("scroll", () => (place.f ??= requestAnimationFrame(() => ((place.f = null), place()))), later({ passive: true }));
   addEventListener("resize", place, later());
   document.addEventListener("fullscreenchange", () => ui.showToast(), later());
-  document.addEventListener("visibilitychange", () => !document.hidden && (ui.pending && ui.showToast(), void refreshRate(120e3)), later());
+  document.addEventListener("visibilitychange", () => (ui.pending && ui.showToast(), !document.hidden && void refreshRate(120e3)), later());
   let href = location.href;
   const moved = () => {
     if (location.href === href) return;

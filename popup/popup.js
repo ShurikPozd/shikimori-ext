@@ -74,7 +74,7 @@ function pageBox() {
     await chrome.tabs.sendMessage(st.tabId, { t: "show" }, { frameId: 0 });
     close();
   };
-  return h("div.now", null, h("div", null, h("b", null, p.title || "На этой странице аниме не узнал"), h("div.mut", null, p.host)), h("button", { onclick: open }, p.title ? "Открыть карточку" : "Найти аниме"));
+  return h("div.now", null, p.title ? img(p.poster) : null, h("div", null, h("b", null, p.title || "На этой странице аниме не узнал"), h("div.mut", null, p.host)), h("button", { onclick: open }, p.title ? "Открыть карточку" : "Найти аниме"));
 }
 function go() {
   if (!st.me.user) return login();
@@ -91,12 +91,14 @@ function go() {
             .map((x) => {
               const n = x.rate.episodes + 1;
               const waits = x.anime.status === "ongoing" && x.anime.episodesAired <= x.rate.episodes;
+              const all = x.anime.episodes || x.anime.episodesAired;
+              const part = (k) => `width:${Math.min(100, (100 * k) / all)}%`;
               const url = x.last ? x.last.n || x.last.u : "";
               return h(
                 "div.it",
                 null,
                 img(x.anime.poster),
-                h("a.t", { href: `https://shikimori.io/animes/${x.anime.id}`, target: "_blank", rel: "noopener noreferrer" }, h("b", null, x.anime.russian || x.anime.name), h("span.mut", null, waits ? (soon(x.anime.nextEpisodeAt) ? `Серия ${n} выйдет ${soon(x.anime.nextEpisodeAt)} в Японии` : "Ждём следующую серию") : `Серия ${n}${x.anime.episodes ? ` из ${x.anime.episodes}` : ""}`, x.last ? `, ${x.last.h}` : ""), x.fresh ? h("div.new", null, x.fresh === 1 ? "Вышла новая серия" : `Новых серий: ${x.fresh}`) : null),
+                h("a.t", { href: `https://shikimori.io/animes/${x.anime.id}`, target: "_blank", rel: "noopener noreferrer" }, h("b", null, x.anime.russian || x.anime.name), h("span.mut", null, waits ? (soon(x.anime.nextEpisodeAt) ? `Серия ${n} выйдет ${soon(x.anime.nextEpisodeAt)} в Японии` : "Ждём следующую серию") : `Серия ${n}${x.anime.episodes ? ` из ${x.anime.episodes}` : ""}`, x.last ? `, ${x.last.h}` : ""), x.fresh ? h("div.mut", null, x.fresh === 1 ? "Вышла новая серия" : `Вышло серий: ${x.anime.episodesAired}`) : null, all ? h("div.bar", { "aria-hidden": "true" }, x.fresh ? h("i.out", { style: part(x.anime.episodesAired) }) : null, h("i", { style: part(x.rate.episodes) })) : null),
                 url ? h("button", { onclick: () => (chrome.tabs.create({ url }), close()) }, "Открыть") : h("button", { onclick: () => (chrome.tabs.create({ url: `https://shikimori.io/animes/${x.anime.id}#shiki-near` }), close()) }, "Где смотреть")
               );
             })
@@ -123,7 +125,7 @@ function log() {
         "div.it",
         null,
         img(e.poster),
-        h("div", null, h("b", null, e.title), h("div.mut", null, what(e)), h("div.mut", null, ago(e.at)), e.wait ? h("div.new", null, "Ждёт связи") : e.failed ? h("div.err", null, `Не записалось: ${e.failed}`) : e.skipped ? h("div.mut", null, "Уже было отмечено") : null),
+        h("div", null, h("b", null, e.title), h("div.mut", null, what(e)), h("div.mut", null, ago(e.at)), e.wait ? h("div.mut", null, "Ждёт связи") : e.failed ? h("div.err", null, `Не записалось: ${e.failed}`) : e.skipped ? h("div.mut", null, "Уже было отмечено") : null),
         e.undone ? h("span.mut", null, "Отменено") : e.failed || e.skipped ? h("span") : h("button", { disabled: st.busy, onclick: () => run(async () => (await ask("undo", { token: e.token }), (st.journal = await ask("journal")))) }, "Отменить")
       )
     )
@@ -209,13 +211,20 @@ function draw() {
   const T = [["go", "Продолжить"], ["log", "Журнал"], ["set", "Настройки"]];
   const body = { go, log, set: options }[st.tab]();
   app.replaceChildren(
-    h("header", null, h("h1", null, "Шики рядом"), st.me.user ? h("a", { href: `https://shikimori.io/${encodeURIComponent(st.me.user.name)}/list/anime`, target: "_blank", rel: "noopener noreferrer" }, "Мой список") : null),
+    h("header", null, h("img", { src: "../icons/128.png", alt: "" }), h("div", null, h("h1", null, "Шики рядом"), h("div.mut", null, st.me.user ? (st.list?.length ? `${st.me.user.name}, смотрю: ${st.list.length}` : st.me.user.name) : "Сам отмечает серии на Шикимори")), st.me.user ? h("a", { href: `https://shikimori.io/${encodeURIComponent(st.me.user.name)}/list/anime`, target: "_blank", rel: "noopener noreferrer" }, "Мой список") : null),
     h("div.tabs", { role: "tablist" }, T.map(([k, t]) => h("button", { id: "t-" + k, role: "tab", "aria-selected": String(st.tab === k), onclick: () => ((st.tab = k), (document.documentElement.scrollTop = 0), draw(), load()) }, t))),
     h("section", null, st.error ? h("p.err", { role: "alert" }, st.error) : null, body)
   );
   if (keep) document.getElementById(keep)?.focus();
   if (y) document.documentElement.scrollTop = y;
 }
+// на Mac полоса прокрутки ложится поверх правого края: отодвигаем содержимое, саму ширину окошка не трогаем, иначе оно начнёт сжиматься
+const fit = () => {
+  const lost = TAB ? 0 : document.body.offsetWidth - document.documentElement.clientWidth;
+  app.style.paddingRight = lost > 0 && lost <= 24 ? `${lost}px` : "";
+};
+addEventListener("resize", fit);
+new ResizeObserver(fit).observe(app);
 (async () => {
   let cmd;
   [st.me, , cmd] = await Promise.all([ask("me"), pageState(), chrome.commands.getAll().catch(() => [])]);

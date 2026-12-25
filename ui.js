@@ -79,11 +79,12 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
 .about{white-space:pre-line}
 .rate{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.rate button{padding:0;font-weight:600}.rate [aria-pressed=true]{background:var(--deep);color:var(--on);border-color:var(--deep)}
 .fin{background:var(--sky);border-radius:12px;padding:14px;display:grid;gap:12px}.fin b{font-size:18px}
-.toast{padding:12px 14px;width:420px;flex:none;max-width:100%;display:grid;gap:10px;background:light-dark(#0f4c5c,#8fd6e8);color:light-dark(#fff,#10181c)}
+.toast{position:relative;padding:12px 14px;width:420px;flex:none;max-width:100%;display:grid;gap:10px;background:light-dark(#0f4c5c,#8fd6e8);color:light-dark(#fff,#10181c)}
 .toast .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.toast p{margin:0;flex:1 1 180px;overflow-wrap:anywhere}
 .toast .acts{display:flex;gap:8px;flex-wrap:wrap}.toast button{border-color:color-mix(in srgb,currentColor 45%,transparent);font-weight:600}.toast button:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
 .toast .main{background:light-dark(#fff,#10181c);color:light-dark(#0f4c5c,#8fd6e8);border-color:transparent}.toast .main:hover{background:light-dark(#e4f3f8,#1a262c)}
 .toast [data-k]::after{content:attr(data-k);font-size:12px;line-height:1;font-weight:600;margin-left:9px;padding:3px 6px;border:1px solid color-mix(in srgb,currentColor 45%,transparent);border-radius:5px}.toast [data-k]{display:inline-flex;align-items:center;justify-content:center}
+.toast .x{right:6px;top:5px;width:36px;min-height:36px;border-color:transparent}.toast:has(.x) .row{padding-right:32px}.toast:has(.acts button) .x{top:16px}
 .toast .time{height:3px;border-radius:2px;background:currentColor;opacity:.6;transform-origin:left;margin:0 -2px -4px}
 .card:focus{outline:none}
 .err{color:var(--hot);font-weight:600}
@@ -262,8 +263,7 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
       this.showToast();
     }
     showToast() {
-      clearTimeout(this.timer);
-      this.time?.cancel();
+      this.pause?.();
       const t = this.pending;
       this.toasts.classList.toggle("off", !t);
       if (!t) return this.toasts.replaceChildren();
@@ -275,20 +275,34 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
         this.showToast();
       };
       const strip = t.ms ? h("div.time") : null;
+      // остаток живёт в самом сообщении: навели мышь или ушли с вкладки — время стоит, вернулись — идёт с того же места
+      t.left ??= t.ms;
+      let since = 0;
+      const pause = (this.pause = () => {
+        if (!since) return;
+        clearTimeout(this.timer);
+        this.time.pause();
+        t.left = Math.max(0, t.left - (performance.now() - since));
+        since = 0;
+      });
+      const run = () => {
+        if (!t.ms || since || this.pending !== t) return;
+        since = performance.now();
+        this.time.currentTime = t.ms - t.left;
+        this.time.play();
+        this.timer = setTimeout(done, t.left);
+      };
       const box = h(
         "div.toast",
-        { onmouseenter: () => (clearTimeout(this.timer), this.time?.pause()), onmouseleave: () => t.ms && this.pending === t && run() },
+        { onmouseenter: pause, onmouseleave: run },
         h("div.row", null, h("p", null, t.text), h("div.acts", null, ...(t.acts || []).map((a) => h(a.main ? "button.main" : "button", { "data-k": a.main ? "Enter" : a.no ? "Esc" : null, onclick: () => (done(), a.run?.()) }, a.label)))),
+        // где есть «Нет» или «Закрыть», крестик лишний
+        t.acts?.some((a) => a.no) ? null : h("button.x", { "aria-label": "Закрыть сообщение", title: "Закрыть (Esc)", onclick: () => this.dismiss() }, icon("x")),
         strip
       );
       this.toasts.replaceChildren(box);
-      const run = () => {
-        clearTimeout(this.timer);
-        this.time?.cancel();
-        this.time = strip.animate([{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], { duration: t.ms });
-        this.timer = setTimeout(done, t.ms);
-      };
-      if (t.ms) run();
+      if (t.ms) this.time = strip.animate([{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], { duration: t.ms, fill: "both" });
+      run();
     }
 
     // ---------- карточка ----------

@@ -110,13 +110,11 @@ async function login(clientId, clientSecret) {
   await local.set({ auth: { ...(await getAuth()), user: { id: String(currentUser.id), name: currentUser.nickname, avatar: currentUser.avatarUrl } } });
   await dropRates(true);
   void flush();
-  void refreshBadge();
   return me();
 }
 async function logout() {
   await local.remove("auth");
   await dropRates(true);
-  await chrome.action.setBadgeText({ text: "" });
   return me();
 }
 // обновлять ключ можно только по одному: старый refresh сразу перестаёт действовать
@@ -492,7 +490,6 @@ async function afterWrite(id, rate) {
   const { watching: w } = await local.get("watching");
   if (w) await local.set({ watching: { ...w, at: 0 } });
   if (rate.status === "completed") await forget(id);
-  void refreshBadge(true);
 }
 const retryLater = () => chrome.alarms.create("flush", { delayInMinutes: 0.5, periodInMinutes: 2 });
 /** Что из отложенного ещё имеет смысл: за это время запись могли поменять на другом компьютере. */
@@ -638,14 +635,6 @@ async function watching(fresh) {
   }
 }
 const fresh = (x) => (x.anime.status === "ongoing" ? Math.max(0, (x.anime.episodesAired || 0) - x.rate.episodes) : 0);
-async function refreshBadge(force) {
-  try {
-    const n = (await watching(force)).filter(fresh).length;
-    await chrome.action.setBadgeBackgroundColor({ color: "#cf1d48" });
-    await chrome.action.setBadgeTextColor({ color: "#ffffff" });
-    await chrome.action.setBadgeText({ text: n ? String(n) : "" });
-  } catch {}
-}
 
 // ---------- начало титров ----------
 async function ending({ id, ep, dur }) {
@@ -731,7 +720,6 @@ const POPUP = {
   logout,
   watching: async ({ force }) => {
     const v = await watching(force);
-    void refreshBadge();
     const { last = {} } = await sync.get("last");
     return v.map((x) => ({ ...x, fresh: fresh(x), last: last[x.anime.id] || null }));
   },
@@ -775,7 +763,6 @@ chrome.commands.onCommand.addListener(async (cmd, tab) => {
 });
 chrome.runtime.onInstalled.addListener(async () => {
   void prune();
-  void refreshBadge(true);
   // чтобы не перезагружать уже открытые вкладки
   const [every, top] = chrome.runtime.getManifest().content_scripts;
   for (const t of await chrome.tabs.query({ url: ["http://*/*", "https://*/*"], discarded: false })) {
@@ -785,13 +772,12 @@ chrome.runtime.onInstalled.addListener(async () => {
       .catch(() => {});
   }
 });
-chrome.runtime.onStartup.addListener(() => (void prune(), void flush(), void refreshBadge(true)));
+chrome.runtime.onStartup.addListener(() => (void prune(), void flush()));
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "flush") void flush();
-  else if (a.name === "badge") void refreshBadge(true);
   else if (a.name === "dev-reload") void devAutoReload();
 });
-chrome.alarms.get("badge").then((a) => a || chrome.alarms.create("badge", { periodInMinutes: 180 }));
+void chrome.alarms.clear("badge"); // до 0.1.3 на значке была цифра новых серий
 
 // папку обновили на диске — расширение перезапускается само (как у остальных расширений)
 async function devAutoReload() {
