@@ -45,45 +45,75 @@
   }
 
   const ACTIVE = '.active,.selected,.current,.sel-active,.playing,[class*="active"],[class*="Active"],[class*="current"],[class*="selected"],[aria-selected="true"],[aria-current]:not([aria-current="false"]),[data-active="true"]';
+  // «inactive» — наоборот, а «active» у карусели значит всего лишь «сейчас на экране»
+  const lit = (e) => {
+    if (e.matches('.active,.selected,.current,.sel-active,.playing,[aria-selected="true"],[aria-current]:not([aria-current="false"]),[data-active="true"]')) return true;
+    return [...e.classList].some((c) => /active|current|selected/i.test(c) && !/inactive|deactiv|not-?active|disactiv|swiper|slick|owl-|splide/i.test(c));
+  };
+  /** Сезон, выбранный на самой странице: подсвеченная кнопка «Сезон 2» или номер в адресе. */
+  function season() {
+    const got = new Set();
+    for (const e of [...document.querySelectorAll(ACTIVE)].slice(0, 500)) {
+      const m = e.textContent.length < 40 && lit(e) && /^(?:сезон\s*(\d{1,2})|(\d{1,2})(?:-?й)?\s*сезон)$/i.exec(txt(e));
+      if (m) got.add(+(m[1] || m[2]));
+    }
+    return got.size === 1 ? [...got][0] : got.size ? null : C.urlEpisode(location.href)?.season || null;
+  }
   /** Подсвеченная серия в списке. */
   function activeEpisode(doc = document) {
     let weak = null;
+    const sure = new Set();
     for (const s of doc.querySelectorAll("select")) {
       const o = s.selectedOptions?.[0];
       const ep = o && s.options.length > 1 && !REJECT.test(nameOf(s)) ? C.labelEpisode(txt(o)) : null;
       if (ep && C.isWorded(txt(o))) return { ep, sure: true };
     }
-    const seen = [...doc.querySelectorAll(ACTIVE)].slice(0, 500);
+    const seen = [...doc.querySelectorAll(ACTIVE)].slice(0, 500).filter(lit);
     if (doc === document) for (const a of doc.querySelectorAll(`a[href]`)) if (a.href === location.href && a.textContent.length < 100) seen.push(a);
     for (const e of seen) {
       const it = episodeItem(e);
       if (!it) continue;
-      if (it.worded) return { ep: it.ep, sure: true };
+      if (it.worded) sure.add(it.ep);
       weak ??= { ep: it.ep, sure: false };
     }
-    return weak;
+    // подсвечено несколько разных серий — какая открыта, неясно
+    return sure.size ? { ep: [...sure][0], sure: sure.size === 1 } : weak;
   }
 
+  // data-vid бывает и номером серии, и номером самого видео
+  const vid = (e, tok) => (/^\d{1,4}$/.test(e.dataset?.vid || "") && e.dataset.vid !== tok ? +e.dataset.vid : 0);
+  // поиск адреса по всей странице небыстрый: найденное помним, ненайденное повторяем не чаще раза в 3 секунды
+  const bySrc = new Map();
   /** Серия, в кнопке которой записан адрес открытого плеера. */
   function episodeBySrc(doc = document) {
     for (const f of players(doc)) {
-      for (const tok of C.srcTokens(f.getAttribute("src") || f.currentSrc)) {
-        if (/["'\\]/.test(tok)) continue;
-        const it = doc.evaluate(`//body//*[not(self::iframe) and not(self::video) and not(self::script) and @*[contains(., "${tok}")]]`, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-        const eps = new Set();
-        for (let i = 0; i < Math.min(it.snapshotLength, 60); i++) {
-          const ep = C.labelEpisode(txt(it.snapshotItem(i))) || C.labelEpisode(it.snapshotItem(i).getAttribute("title")) || +(it.snapshotItem(i).dataset?.vid || 0);
-          if (ep) eps.add(ep);
-        }
-        if (eps.size === 1) return { ep: [...eps][0], sure: true };
-        // AnimeVost: var data = {"1 серия":"2147…"}
-        for (const s of doc.scripts) {
-          const t = s.src || s.textContent.length > 4e5 ? "" : s.textContent;
-          const at = t.indexOf(tok);
-          if (at < 0 || t.indexOf(tok, at + tok.length) > 0) continue;
-          const m = [...t.slice(Math.max(0, at - 90), at).matchAll(/["'](\d{1,4})\s*сери[яи]["']\s*:/g)].at(-1);
-          if (m) return { ep: +m[1], sure: true };
-        }
+      const src = f.getAttribute("src") || f.currentSrc;
+      let hit = bySrc.get(src);
+      if (!hit || (!hit.r && performance.now() - hit.at > 3000)) {
+        if (bySrc.size > 50) bySrc.clear();
+        bySrc.set(src, (hit = { r: findSrc(doc, src), at: performance.now() }));
+      }
+      if (hit.r) return hit.r;
+    }
+    return null;
+  }
+  function findSrc(doc, src) {
+    for (const tok of C.srcTokens(src)) {
+      if (/["'\\]/.test(tok)) continue;
+      const it = doc.evaluate(`//body//*[not(self::iframe) and not(self::video) and not(self::script) and @*[contains(., "${tok}")]]`, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      const eps = new Set();
+      for (let i = 0; i < Math.min(it.snapshotLength, 60); i++) {
+        const ep = C.labelEpisode(txt(it.snapshotItem(i))) || C.labelEpisode(it.snapshotItem(i).getAttribute("title")) || vid(it.snapshotItem(i), tok);
+        if (ep) eps.add(ep);
+      }
+      if (eps.size === 1) return { ep: [...eps][0], sure: true };
+      // AnimeVost: var data = {"1 серия":"2147…"}
+      for (const s of doc.scripts) {
+        const t = s.src || s.textContent.length > 4e5 ? "" : s.textContent;
+        const at = t.indexOf(tok);
+        if (at < 0 || t.indexOf(tok, at + tok.length) > 0) continue;
+        const m = [...t.slice(Math.max(0, at - 90), at).matchAll(/["'](\d{1,4})\s*сери[яи]["']\s*:/g)].at(-1);
+        if (m) return { ep: +m[1], sure: true };
       }
     }
     return null;
@@ -222,12 +252,17 @@
     titles = [...titles.filter(lat).slice(0, 2), ...titles.filter((t) => !lat(t))].slice(0, 6);
     if (!titles.length && !id.length) return null;
     const head = `${txt(h1)} ${document.title}`;
-    const body = (document.body.innerText || "").slice(0, 30000);
-    const year = +(/\(((?:19|20)\d\d)\)/.exec(head) || /(?:Год(?: выпуска| выхода)?|Дата выхода|Дата выпуска|Премьера|Вышел|Сезон|Выпуск)\s*:?[^\d]{0,25}((?:19|20)\d\d)/i.exec(body) || [])[1] || null;
+    // текст страницы читать дорого, а год нужен один раз, при поиске: считаем, только когда спросят
+    const year = () => {
+      const body = (document.body.innerText || "").slice(0, 30000);
+      return +(/\(((?:19|20)\d\d)\)/.exec(head) || /(?:Год(?: выпуска| выхода)?|Дата выхода|Дата выпуска|Премьера|Вышел|Сезон|Выпуск)\s*:?[^\d]{0,25}((?:19|20)\d\d)/i.exec(body) || [])[1] || null;
+    };
+    const mark = /[[(]\s*(?:(ova|ова|oad|оав|special|спешл|спецвыпуск)|(фильм|movie))(?![\p{L}])/iu.exec(head) || /(?<!\p{L})(OVA|ОВА|OAD)(?!\p{L})/u.exec(head);
+    const side = mark ? (mark[1] ? "ova" : "movie") : null;
     const named = titles.map(C.seasonOf).find((n) => n) ?? null;
     const main = raw.map(C.normTitle).find(Boolean) || titles[0] || "";
-    return { key: `${host.replace(/^www\./, "")}|${own ? own.ep || own.alias : main}`, lib: own, titles, year, ids: id, season: named, strong: HOST.test(host) || id.length > 0 };
+    return { key: `${host.replace(/^www\./, "")}|${own ? own.ep || own.alias : main}`, lib: own, titles, get year() { return year(); }, side, ids: id, season: named, strong: HOST.test(host) || id.length > 0 };
   }
 
-  globalThis.ShikiDetect = { shikiId, page, episode, fromPlayer, activeEpisode, episodeBySrc, players, onClick, nextLink, offByDefault, big };
+  globalThis.ShikiDetect = { shikiId, page, season, episode, fromPlayer, activeEpisode, episodeBySrc, players, onClick, nextLink, offByDefault, big };
 })();

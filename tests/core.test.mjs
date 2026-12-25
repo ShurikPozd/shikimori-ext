@@ -115,3 +115,21 @@ test("длина серии", () => {
   assert.ok(!C.isEpisodeLength(30, 24)); assert.ok(!C.isEpisodeLength(200, 24)); assert.ok(C.isEpisodeLength(1440, 24));
   assert.ok(C.isEpisodeLength(200, 3)); assert.ok(C.isEpisodeLength(1440, 0)); assert.ok(!C.isEpisodeLength(Infinity, 24));
 });
+
+test("номер серии, когда число есть и в названии", () => {
+  for (const [t, ep] of [["Ванпанчмен 3 серия 5", 5], ["Кайдзю № 8 серия 3", 3], ["Моб Психо 100 серия 3", 3], ["X 12.5 серия", null], ["X — 4.5 серия", null], ["X 1 серия 2 сезон", 1], ["X 5 серия 1080p", 5], ["X 5 серия 25 декабря", 5]]) assert.equal(C.titleEpisode(t), ep, t);
+  assert.equal(C.cleanTitle("Кайдзю № 8 серия 3"), "Кайдзю № 8");
+  for (const [t, ep] of [["Серии 13-24", null], ["Серия 12.5", null], ["Серия 5", 5]]) assert.equal(C.labelEpisode(t), ep, t);
+  assert.equal(C.urlEpisode("https://a.ru/youkoso-no-kyoushitsu-e-2/"), null);
+  assert.deepEqual(C.urlEpisode("https://a.ru/x#t:1-s:2-e:5"), { ep: 5, season: 2 });
+});
+test("сомнительное сходство: спросить, а не решать самим", () => {
+  const op = { id: "1", russian: "Ванпанчмен", name: "One Punch Man", kind: "tv", airedOn: { year: 2015 } };
+  const v = (l, p) => C.choose(l, p).verdict;
+  assert.equal(v([op], { titles: ["Ванпанчмен"], year: 2023 }), "ask"); // игровой сериал с тем же названием
+  assert.equal(v([op], { titles: ["Ванпанчмен"], side: "ova" }), "ask");
+  assert.equal(v([op, { ...op, id: "2", kind: "movie" }], { titles: ["Ванпанчмен"] }), "ask");
+  assert.equal(v([op, { ...op, id: "2", kind: "special" }], { titles: ["Ванпанчмен"] }), "sure");
+  assert.equal(C.sameNumbers(op, ["Ванпанчмен 2 сезон"]), false);
+  assert.equal(C.sameNumbers(op, ["Ванпанчмен"]), true);
+});

@@ -291,9 +291,29 @@ try {
   db.down = false;
   await ev(sw, "flush()");
   ok("связь вернулась — записано", rateOf(80001).episodes === 3, rateOf(80001));
+  // отложенное: пока ждали связи, на другом компьютере ушли вперёд
+  const late = async (op) => (await ev(sw, `chrome.storage.local.set({queue:[${JSON.stringify({ token: "q", user: "7", id: "80001", at: 1, ...op })}]}).then(flush)`), rateOf(80001));
   rateOf(80001).episodes = 6;
-  await ev(sw, `chrome.storage.local.set({queue:[{token:'q',id:'80001',at:1,patch:{episodes:4},auto:true}]}).then(flush)`);
-  ok("старая отметка не откатывает новую", rateOf(80001).episodes === 6, rateOf(80001));
+  t = await late({ kind: "ep", ep: 4, patch: { episodes: 4 } });
+  ok("старая отметка не откатывает новую", t.episodes === 6, t);
+  t = await late({ kind: "ep", ep: 7, patch: { episodes: 7 } });
+  ok("а нужная доходит", t.episodes === 7, t);
+  t = await late({ kind: "ep", ep: 9, patch: { episodes: 9 }, user: "99" });
+  ok("чужая очередь ждёт хозяина", t.episodes === 7 && (await ev(sw, "getQueue().then(q=>q.length)")) === 1, t);
+  await ev(sw, "chrome.storage.local.remove('queue')");
+  Object.assign(rateOf(80001), { status: "completed", episodes: 12 });
+  t = await ev(sw, "set({id:'80001',patch:{status:'planned'},onlyNew:true}).then(r=>r.act)");
+  ok("«В планы» не стирает «Просмотрено»", t === "none" && rateOf(80001).status === "completed", [t, rateOf(80001)]);
+  await p.close();
+
+  console.log("— вопрос не переезжает на другое аниме");
+  await fresh();
+  p = await open("/anime/psyren/3"); await until(() => pill(p.sid));
+  await play(p.sid); await until(() => toast(p.sid), 15000);
+  ok("спросил про пропущенные", /3-ю/.test(await toast(p.sid)), await toast(p.sid));
+  await ev(p.sid, `history.pushState({},"","/tv/other.html");document.title="Ледяная стена 2 смотреть аниме онлайн";document.querySelector("h1").textContent="Ледяная стена 2";v.pause();1`);
+  await until(async () => !(await toast(p.sid)), 12000);
+  ok("на другом аниме вопрос убран", !(await toast(p.sid)) && !rateOf(80001) && !rateOf(64534), await toast(p.sid));
   await p.close();
 
   console.log("— сомнение и память ответов");
@@ -417,7 +437,10 @@ try {
   await ui(p.sid, "vis('.pill').click()"); await until(() => ui(p.sid, "txt('.card h2')"));
   ok("серия 3 из адреса", /Серия 3/.test(await ui(p.sid, "txt('.line')")), await ui(p.sid, "txt('.line')"));
   const l4 = (await until(() => ev(sw, "sync.get('last').then(x=>x.last?.[80001])")));
-  ok("в «Продолжить» адрес следующей серии", /episode\/n4$/.test(l4?.n || ""), l4);
+  ok("серию только открыли: «Продолжить» ведёт на неё", /bc6a9$/.test(l4?.u || "") && !l4.n, l4);
+  await ui(p.sid, "vis('[data-f=inc]').click()"); await until(() => rateOf(80001).episodes === 3);
+  const l5 = await until(() => ev(sw, "sync.get('last').then(x=>x.last?.[80001]?.n)"));
+  ok("отметили: ведёт на следующую", /episode\/n4$/.test(l5 || ""), l5);
   await p.close();
   await ev(sw, "globalThis.fetch=realFetch;1");
 

@@ -13,6 +13,9 @@
   const ctl = new AbortController();
   const stop = () => {
     ctl.abort();
+    try {
+      chrome.runtime.onMessage.removeListener(onAgain);
+    } catch {}
     clearInterval(timer);
   };
   globalThis.__shikiVideo = stop;
@@ -34,8 +37,19 @@
       s.mins = r.mins;
       s.ed = skipParam(s.w.duration) || r.ed || null;
       s.sent = performance.now();
-    } else s.retry = s.asked < 6 ? performance.now() + 8000 * s.asked : Infinity;
+          check(s);
+    } else s.retry = performance.now() + (s.asked < 6 ? 8000 * s.asked : 45000);
   }
+  function check(s) {
+    if (s.done || !s.w.done(s.ed) || !C.isEpisodeLength(s.w.duration, s.mins)) return;
+    s.done = true;
+    void send({ k: "done", dur: s.w.duration, share: s.w.share(), player: playerInfo() });
+  }
+  // аниме назвали посреди серии или уже после неё: просмотренное посчитано, осталось спросить ещё раз
+  const onAgain = (m, sender) => {
+    if (sender.id === chrome.runtime.id && m.t === "again" && cur && !cur.on) void start(cur);
+  };
+  chrome.runtime.onMessage.addListener(onAgain);
   function tick(v) {
     if (!alive()) return stop();
     const dur = v.duration;
@@ -68,10 +82,8 @@
       return;
     }
     if (s.done) return;
-    if (s.w.done(s.ed) && C.isEpisodeLength(dur, s.mins)) {
-      s.done = true;
-      void send({ k: "done", dur, share: s.w.share(), player: playerInfo() });
-    } else if (t - s.sent > 30000) {
+    check(s);
+    if (!s.done && t - s.sent > 30000) {
       s.sent = t;
       void send({ k: "progress", dur, share: s.w.share(), player: playerInfo() });
     }
@@ -92,6 +104,7 @@
       (e) => {
         if (!cur?.on || !e.isTrusted || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !/^(Escape|Enter)$/.test(e.key) || document.fullscreenElement) return;
         if (/^(input|textarea|select)$/.test(e.target?.localName)) return;
+        if (e.key === "Enter" && e.target?.closest?.("a,button,[role=button]")) return; // это нажатие кнопки плеера
         void send({ k: "key", key: e.key });
       },
       { capture: true, signal: ctl.signal }
@@ -127,6 +140,7 @@
     if (innerWidth < 280 || innerHeight < 150) return;
     if (top && !globalThis.__shikiActive?.()) return;
     if (++looks > 200) return clearInterval(timer);
+    if (looks > 10 && looks % 10) return; // сразу не нашлось — дальше раз в полминуты
     dig(document);
   };
   const timer = setInterval(look, 3000);

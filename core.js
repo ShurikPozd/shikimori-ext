@@ -30,6 +30,10 @@
       return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
     });
 
+  // «Кайдзю № 8 серия 3»: после слова «серия» стоит ещё одно число, значит, номер серии — оно, а первое из названия.
+  // Год, дата, качество, «из 12» и «2 сезон» после слова номером не считаются
+  const NUM_AFTER = "\\s*[№#]?\\s*(?!(?:19|20)\\d\\d(?!\\d))\\d{1,4}(?![\\da-zа-яё])(?!\\s*(?:сезон|из(?![а-яё])|янв|фев|мар|апр|ма[йя]|июн|июл|авг|сен|окт|ноя|дек))";
+
   const JUNK = [
     /\[[^\]]*\]/g, // [13 из 13], [OVA-2]
     /\((?:\s*(?:19|20)\d\d\s*(?:[-–—]\s*(?:(?:19|20)\d\d)?\s*)?)\)/g, // (2026)
@@ -39,7 +43,7 @@
     /(?:^|\s)(?:онлайн|online|бесплатно|в хорошем качестве|в высоком качестве|на русском(?: языке)?|русская озвучка|с субтитрами|субтитры|без рекламы|без регистрации)(?=\s|$|[,.!])/gi,
     /(?:^|\s)(?:в\s+)?(?:hd|full\s*hd|1080p?|720p?|4k)(?:\s+качестве)?(?=\s|$)/gi,
     /(?:^|\s)все серии(?:\s+и\s+сезоны)?(?:\s+подряд)?(?=\s|$)/gi,
-    /(?:^|\s)\d+\s*(?:[-–—]\s*\d+\s*)?(?:сери[яийюе]|эпизод(?:ы|ов|а)?|выпуск)(?:\s+из\s+\d+)?(?=\s|$|[,.:])/gi,
+    new RegExp(`(?:^|\\s)\\d+(?:[.,]\\d+)?\\s*(?:[-–—]\\s*\\d+\\s*)?(?:сери[яийюе]|эпизод(?:ы|ов|а)?|выпуск)(?:\\s+из\\s+\\d+)?(?=\\s|$|[,.:])(?!${NUM_AFTER})`, "gi"),
     /(?:^|\s)(?:сери[яи]|эпизоды?)\s+\d+(?:\s*[-–—]\s*\d+)?(?=\s|$|[,.:])/gi,
     /(?:^|\s)\d+\s+из\s+(?:\d+|\?+|x+)(?=\s|$)/gi,
   ];
@@ -103,6 +107,7 @@
     }
     return m;
   };
+  const nums = (t) => (t.match(/\d+/g) || []).join(",");
   /** Похожесть уже нормализованных названий, 0…1. */
   function similar(a, b) {
     if (!a || !b) return 0;
@@ -118,22 +123,35 @@
     for (const n of y.values()) total += n;
     let r = total ? (2 * common) / total : 0;
     // разные номера сезонов или частей — это разные аниме, как бы ни совпадал остальной текст
-    const nums = (t) => (t.match(/\d+/g) || []).join(",");
     if (nums(a) !== nums(b)) r -= 0.2;
     return Math.max(0, Math.min(0.99, r));
   }
 
+  const allNames = (a) => [a.russian, a.name, a.english, a.licenseNameRu, ...(a.synonyms || [])].map(normTitle).filter(Boolean);
+  /** Номер сезона и части на странице тот же, что у аниме. */
+  function sameNumbers(anime, titles) {
+    const on = titles.map(normTitle).map(nums).filter(Boolean);
+    const has = allNames(anime).map(nums);
+    return on.length ? on.some((n) => has.includes(n)) : has.includes("");
+  }
+  // пометка на сайте «(OVA)» или «фильм» → какие виды подходят
+  const SIDE_KINDS = { ova: ["ova", "special", "tv_special", "ona"], movie: ["movie"] };
+  const sideOk = (a, page) => !page.side || SIDE_KINDS[page.side].includes(a.kind);
+  const yearGap = (a, page) => (page.year && a.airedOn?.year ? Math.abs(page.year - a.airedOn.year) : 0);
+  const KIND_BONUS = { tv: 0.015, movie: 0.005, ona: 0.005, ova: 0, special: -0.01, tv_special: -0.01, music: -0.08, pv: -0.08, cm: -0.08 };
+
   /** Похожесть аниме из Шикимори на то, что написано на странице. */
   function scoreAnime(anime, page) {
-    const names = [anime.russian, anime.name, anime.english, anime.licenseNameRu, ...(anime.synonyms || [])].map(normTitle).filter(Boolean);
+    const names = allNames(anime);
     let best = 0;
     for (const t of page.titles.map(normTitle)) for (const n of names) best = Math.max(best, similar(t, n));
     if (page.year && anime.airedOn?.year) {
-      const d = Math.abs(page.year - anime.airedOn.year);
+      const d = yearGap(anime, page);
       best += d === 0 ? 0.02 : d === 1 ? 0 : -0.06;
     }
     // при равных названиях сериал вероятнее ролика, клипа или фан-версии
-    best += { tv: 0.015, movie: 0.005, ona: 0.005, ova: 0, special: -0.01, tv_special: -0.01, music: -0.08, pv: -0.08, cm: -0.08 }[anime.kind] ?? 0;
+    best += KIND_BONUS[anime.kind] ?? 0;
+    if (page.side) best += sideOk(anime, page) ? 0.04 : -0.04;
     if (anime.status === "anons") best -= 0.05; // ещё не вышло — смотреть его не могут
     return best;
   }
@@ -149,9 +167,12 @@
       .sort((a, b) => b.score - a.score);
     const top = ranked[0];
     if (!top || top.score < MAYBE) return { verdict: "none", list: ranked.slice(0, 5) };
-    const second = ranked[1]?.score ?? 0;
-    // почти точное совпадение или явный отрыв от второго
-    const sure = top.score >= SURE && top.score - second >= 0.009;
+    const second = ranked[1];
+    // сериал и фильм с одним названием: различить их может только человек
+    const plain = (r) => r.score - (KIND_BONUS[r.anime.kind] ?? 0);
+    const twins = second && /^(tv|ona|ova|movie)$/.test(second.anime.kind) && plain(top) - plain(second) < 0.009;
+    // почти точное совпадение и явный отрыв от второго; годы и вид («OVA», «фильм») сходятся
+    const sure = top.score >= SURE && top.score - (second?.score ?? 0) >= 0.009 && !twins && yearGap(top.anime, page) <= 1 && sideOk(top.anime, page);
     return { verdict: sure ? "sure" : "ask", list: ranked.filter((r) => r.score >= MAYBE - 0.15).slice(0, 5) };
   }
 
@@ -161,7 +182,7 @@
   /** Подпись кнопки или пункта списка → номер: «1 серия», «Серия 1», «1», «3. Название». Диапазон — не номер. */
   function labelEpisode(text) {
     const t = String(text || "").replace(/\s+/g, " ").trim();
-    if (!t || t.length > 100 || /^\d+\s*[-–—]\s*\d/.test(t) || /^\d+[.,:]\d/.test(t) || /\d\s+из\s+\d/.test(t)) return null;
+    if (!t || t.length > 100 || /^\D{0,12}\d+\s*[-–—]\s*\d/.test(t) || /^\D{0,12}\d+[.,:]\d/.test(t) || /\d\s+из\s+\d/.test(t)) return null;
     const m = EP_LABEL.exec(t);
     return m && +m[1] > 0 ? +m[1] : null;
   }
@@ -170,7 +191,7 @@
   /** Номер серии в заголовке: «Псайрен — 3 серия: Псай». «1-12 серия» и «12 из 12» — не номер. */
   function titleEpisode(s) {
     const t = ` ${fixLetters(unescapeHtml(s)).replace(/\s+/g, " ")} `;
-    const re = new RegExp(`(\\d+\\s*[-–—]\\s*)?\\b(\\d{1,4})(?:\\s*-?\\s*(?:я|ая))?\\s+(?:сери[яию]|эпизод|выпуск)(?![а-яё])(\\s+из\\s)?|(?:сери[яию]|эпизод|episode|ep\\.?)\\s*[№#]?\\s*(\\d{1,4})(?!\\d)(\\s*[-–—]\\s*\\d)?(?!\\s*(?:из(?![а-яё])|сезон(?!\\s*\\d)))`, "gi");
+    const re = new RegExp(`(\\d+\\s*[-–—]\\s*)?(?<!\\d[.,])\\b(\\d{1,4})(?:\\s*-?\\s*(?:я|ая))?\\s+(?:сери[яию]|эпизод|выпуск)(?![а-яё])(?!${NUM_AFTER})(\\s+из\\s)?|(?:сери[яию]|эпизод|episode|ep\\.?)\\s*[№#]?\\s*(\\d{1,4})(?![\\da-zа-яё]|[.,]\\d)(\\s*[-–—]\\s*\\d)?(?!\\s*(?:из(?![а-яё])|сезон(?!\\s*\\d)))`, "gi");
     const found = new Set();
     for (const m of t.matchAll(re)) {
       if (m[1] || m[5]) return null;
@@ -189,9 +210,10 @@
     } catch {
       return null;
     }
-    const ep = /(?:^|[/?&#_-])(?:episode|episod|seriya|seria|seriia|ep|e)[=/_-]?(\d{1,4})(?![\da-z])/i.exec(p) || /(?:^|[/_-])(\d{1,4})-(?:seriya|seria|seriia|episode)(?![a-z])/i.exec(p);
+    // одиночная «e» бывает и частью названия («kyoushitsu-e-2»): номер должен стоять вплотную
+    const ep = /(?:^|[/?&#_-])(?:episode|episod|seriya|seria|seriia|ep)[=/_-]?(\d{1,4})(?![\da-z])/i.exec(p) || /(?:[/?&#_-]|s\d{1,2})e[=:]?(\d{1,4})(?![\da-z])/i.exec(p) || /(?:^|[/_-])(\d{1,4})-(?:seriya|seria|seriia|episode)(?![a-z])/i.exec(p);
     if (!ep || !+ep[1]) return null;
-    const se = /(?:^|[/?&#_-])(?:season|sezon|s)[=/_-]?(\d{1,2})(?![\da-z])/i.exec(p) || /(?:^|[/_-])(\d{1,2})-(?:sezon|season)/i.exec(p);
+    const se = /(?:^|[/?&#_-])(?:(?:season|sezon)[=/_-]?|s[=:/_-]?)(\d{1,2})(?![\da-df-z])/i.exec(p) || /(?:^|[/_-])(\d{1,2})-(?:sezon|season)/i.exec(p);
     return { ep: +ep[1], season: se ? +se[1] : null };
   }
 
@@ -272,5 +294,5 @@
     return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many;
   }
 
-  globalThis.ShikiCore = { fixLetters, unescapeHtml, cleanTitle, splitTitles, normTitle, seasonOf, similar, scoreAnime, choose, labelEpisode, isWorded, titleEpisode, urlEpisode, srcTokens, planMark, Watch, isEpisodeLength, plural };
+  globalThis.ShikiCore = { fixLetters, unescapeHtml, cleanTitle, splitTitles, normTitle, seasonOf, similar, scoreAnime, sameNumbers, SURE, nums, choose, labelEpisode, isWorded, titleEpisode, urlEpisode, srcTokens, planMark, Watch, isEpisodeLength, plural };
 })();

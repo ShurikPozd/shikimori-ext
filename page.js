@@ -42,7 +42,9 @@
       s.manual = false;
       s.finale = false;
       render();
+      if (!allowed()) void scan(); // ушли со страницы аниме, пока карточка была открыта
     },
+    searching: () => !!s.searching,
     count(n) {
       const total = s.anime.episodes || Infinity;
       s.draft = Math.max(0, Math.min(total, n));
@@ -55,10 +57,11 @@
     score: (v) => write("set", { patch: { score: v } }, () => (v ? `Оценка ${v} сохранена` : "Оценка убрана")),
     async plan(x) {
       try {
-        const r = await ask("set", { id: x.id, patch: { status: "planned" }, where: host });
+        const r = await ask("set", { id: x.id, patch: { status: "planned" }, where: host, onlyNew: true });
         for (const l of Object.values(s.lists || {})) if (Array.isArray(l)) for (const y of l) if (y.id === x.id) y.rate = r.rate;
         if (s.nextSeason?.id === x.id) s.nextSeason.rate = r.rate;
-        said(`«${title(x)}» в планах`, r);
+        if (r.act === "write") said(`«${title(x)}» в планах`, r);
+        else ui.toast({ text: `«${title(x)}» уже в вашем списке: ${globalThis.ShikiUI.STATUS[r.rate.status].toLowerCase()}`, ms: 6000 });
       } catch (e) {
         fail(e);
       }
@@ -87,7 +90,9 @@
     query(q) {
       s.q = q;
       clearTimeout(act.q);
+      const was = s.searching;
       s.searching = q.trim().length > 1;
+      if (!was && s.searching) render(); // «Ищу…»: старый список уже не про то, что набрано
       act.q = setTimeout(async () => {
         const g = gen;
         try {
@@ -112,7 +117,8 @@
         if (g !== gen) return;
         handled.clear();
         take({ verdict: "sure", ...r });
-        if (o) await onEpisode(o.ep, { sure: true, share: 1, quiet: true });
+        if (o) await onEpisode(o.ep, { sure: true });
+        else void ask("again").catch(() => {});
       } catch (e) {
         s.error = e.message;
       }
@@ -139,6 +145,7 @@
   const key = () => (page ? (page.bind || page.key) + (s.season ? `|s${s.season}` : "") : `${host}|${C.normTitle(document.title)}`);
 
   function epNow() {
+    if (s.lib?.odd) return null; // серия 4.5: в счётчик такие не идут
     if (s.anime?.episodes === 1) return { ep: 1, sure: true };
     const e = s.lib?.ep ? { ep: s.lib.ep, sure: true } : D.episode(player);
     if (!e) return null;
@@ -177,11 +184,15 @@
     s.error = "";
     if (s.shiki && !s.tab) {
       s.tab = "where";
-      void loadWhere();
     }
     if (!s.anime && s.verdict !== "ask") s.manual = true;
     render();
+    fillTab();
     if (s.anime) void refreshRate(0);
+  }
+  /** Списки сбрасываются, когда меняется прогресс: открытую вкладку наполняем заново. */
+  function fillTab() {
+    if (open && s.anime && s.tab && s.tab !== "about" && !s.lists[s.tab]) void loadList(s.tab);
   }
   /** Список мог измениться на другом компьютере: при открытии карточки перечитываем. */
   async function refreshRate(min = 15e3) {
@@ -258,7 +269,7 @@
               s.finale = false;
             }
             dropLists();
-            if (open && s.tab && s.tab !== "about" && !s.lists[s.tab]) void loadList(s.tab);
+            fillTab();
             ui.toast({ text: "Вернул как было", ms: 3000 });
           } catch (e) {
             fail(e);
@@ -266,20 +277,21 @@
           render();
         },
       });
-    ui.toast({ text: r.queued ? `${text}. Шикимори не отвечает, отправлю позже` : text, ms: 10000, acts });
+    ui.toast({ text: r.queued ? `${text}. Шикимори не отвечает, отправлю позже` : text, ms: 10000, acts, id: more.length ? s.anime?.id : null });
   }
   async function write(t, d, text, more) {
     const g = gen;
-    const id = s.anime.id;
+    const id = d.id || s.anime.id;
     s.error = "";
     try {
-      const r = await ask(t, { id, where: host, ...d });
+      const r = await ask(t, { where: host, ...d, id });
       if (g !== gen || s.anime?.id !== id) return r;
       s.rate = r.rate;
       s.at = Date.now();
       if (r.act === "write") {
         dropLists();
-        if (open && s.tab && s.tab !== "about" && !s.lists[s.tab]) void loadList(s.tab);
+        fillTab();
+        keepPlace();
         if (r.finished && !r.rate.score) return await finale(r), r;
         said(text(r), r, more);
       }
@@ -316,6 +328,7 @@
   function reset() {
     gen++;
     clearTimeout(act.t);
+    if (ui.pending?.once) ui.drop();
     for (const k of Object.keys(s)) delete s[k];
     s.lists = {};
     share = 0;
@@ -324,11 +337,21 @@
     const { q, results, manual, overflow, over, ...keep } = s;
     for (const k of Object.keys(s)) delete s[k];
     Object.assign(s, { season: keep.season, tab: keep.tab, lib: keep.lib, lists: {} }, r, { at: Date.now() });
-    if (s.tab && s.tab !== "about") void loadList(s.tab);
+    // вопрос был про другое аниме: здесь он только запутает
+    if (ui.pending?.id && ui.pending.id !== s.anime?.id) ui.drop();
+    fillTab();
   }
   /** Перечитать страницу. Возвращает обещание с готовым ответом. */
   function scan() {
-    if (!allowed()) return (ready = Promise.resolve());
+    if (!allowed()) {
+      // на Шикимори ушли со страницы аниме: кнопка от прошлого не нужна
+      if (page && !open) {
+        page = null;
+        reset();
+        render();
+      }
+      return (ready = Promise.resolve());
+    }
     const own = D.shikiId();
     if (own) return scanShiki(own);
     const p = D.page();
@@ -340,8 +363,9 @@
       }
       return (ready = Promise.resolve());
     }
-    // сезон из плеера нужен, только если сайт сам его не назвал
-    const season = !p.season && player?.season >= 2 ? player.season : null;
+    // сезон из плеера или списка сезонов нужен, только если его нет в названии
+    const picked = p.season ? null : player?.season || D.season();
+    const season = picked >= 2 ? picked : null;
     if (page && p.key === page.key && (s.season || null) === season && s.verdict) return ready;
     if (page && p.key === page.key && (s.season || null) === season && s.loading) return ready;
     page = p;
@@ -397,7 +421,7 @@
   function keepPlace() {
     if (s.shiki || !s.authed || !["watching", "rewatching"].includes(s.rate?.status)) return;
     const e = epNow();
-    void ask("remember", { id: s.anime.id, url: location.href, host, next: s.lib ? s.lib.next : e?.site ? D.nextLink(e.site) : null }).catch(() => {});
+    void ask("remember", { id: s.anime.id, url: location.href, host, next: !e || e.ep > s.rate.episodes ? null : s.lib ? s.lib.next : D.nextLink(e.site || e.ep) }).catch(() => {});
   }
 
   /** Запись может делиться на несколько аниме: показываем то, к которому относится текущая серия. */
@@ -405,11 +429,13 @@
     if (!id || !s.anime || id === s.anime.id) return;
     const g = gen;
     const r = await ask("anime", { id });
-    if (g === gen) Object.assign(s, r, { lists: {}, at: Date.now() });
+    if (g !== gen) return;
+    Object.assign(s, r, { lists: {}, at: Date.now() });
+    fillTab();
   }
 
   // ---------- серия досмотрена ----------
-  async function onEpisode(site, { sure, share: sh, quiet } = {}) {
+  async function onEpisode(site, { sure, long } = {}) {
     // на странице может идти уже другой сезон той же записи
     let from = 0;
     let id = s.anime.id;
@@ -425,25 +451,26 @@
       s.overflow = { from: from + o.from, ep: site };
       s.list = [o.anime, ...(s.list || [])].filter((x, i, l) => x.id !== s.anime.id && l.findIndex((y) => y.id === x.id) === i);
       s.over = `Серия ${site} на этом сайте. У «${title(s.anime)}» их ${total}, значит, это уже продолжение.`;
-      return ui.toast({ text: `Серия ${site}: это уже «${title(o.anime)}»?`, ms: 0, acts: [{ label: "Да", main: true, run: () => act.choose(o.anime) }, { label: "Выбрать", run: show }, { label: "Нет", no: true, run: act.back }] });
+      return ui.toast({ text: `Серия ${site}: это уже «${title(o.anime)}»?`, ms: 0, once: true, acts: [{ label: "Да", main: true, run: () => act.choose(o.anime) }, { label: "Выбрать", run: show }, { label: "Нет", no: true, run: act.back }] });
     }
-    const mark = (force) => write("mark", { ep, force, auto: !force }, () => `Серия ${ep} отмечена`);
-    if (settings.mode === "ask" || !sure) {
+    // вопрос может провисеть долго, а страница смениться: аниме запоминаем сразу
+    const mark = (force) => write("mark", { id, ep, force, auto: !force }, () => `Серия ${ep} отмечена`);
+    const askMark = (text, label = "Отметить") => ui.toast({ text, ms: 0, id, acts: [{ label, main: true, run: () => mark(true) }, { label: "Нет", no: true }] });
+    if (settings.mode === "ask" || !sure || long) {
       const p = C.planMark(s.anime, s.rate, ep);
       if (p.act === "none") return;
-      if (sure || p.act === "gap") return ui.toast({ text: p.act === "gap" ? gapText(s.rate?.episodes || 0, ep) : `Досмотрели серию ${ep}?`, ms: 0, acts: [{ label: "Отметить", main: true, run: () => mark(true) }, { label: "Нет", no: true }] });
-      if (!s.rate?.episodes) return ui.toast({ text: `Досмотрели серию ${ep}?`, ms: 0, acts: [{ label: "Отметить", main: true, run: () => mark(true) }, { label: "Нет", no: true }] });
+      if (p.act === "gap") return askMark(gapText(s.rate?.episodes || 0, ep));
+      if (settings.mode === "ask" || long || !s.rate?.episodes) return askMark(`Досмотрели серию ${ep}?`);
     }
     const r = await mark(false);
-    if (r?.act === "gap") ui.toast({ text: gapText(r.from, r.to), ms: 0, acts: [{ label: `Отметить по ${ep}-ю`, main: true, run: () => mark(true) }, { label: "Нет", no: true }] });
-    else if (r?.act === "write") keepPlace();
+    if (r?.act === "gap") askMark(gapText(r.from, r.to), `Отметить по ${ep}-ю`);
   }
   const gapText = (from, to) => (from ? `В списке ${eps(from)}, а досмотрели ${to}-ю. Отметить всё между ними?` : `Досмотрели ${to}-ю серию, а в списке пока пусто. Отметить с 1-й по ${to}-ю?`);
 
   async function onFrame(m) {
     if (m.k === "key") return ui.key({ key: m.key }), null;
     if (!allowed() || D.shikiId()) return null; // на Шикимори играют только трейлеры
-    if (m.player) player = m.player;
+    player = m.player || null; // другой плеер на той же странице: номер от прежнего уже не годится
     if (m.k === "progress") share = m.share;
     if (m.k === "start") share = 0;
     await scan();
@@ -462,27 +489,27 @@
     }
     if (m.k === "done") {
       share = m.share;
+      if (s.lib?.odd) return null;
       const e = epNow();
+      if (!s.authed) await refreshRate(0); // вход мог вернуться, пока шла серия
       if (!s.authed) {
-        const { nag } = await chrome.storage.local.get("nag");
-        if (Date.now() - (nag || 0) > 864e5) {
-          await chrome.storage.local.set({ nag: Date.now() });
-          ui.toast({ text: "Серия досмотрена. Войдите в Шикимори, и отмечать буду я", ms: 12000, acts: [{ label: "Как войти", run: show }] });
-        }
+        if (await ask("nag").catch(() => false)) ui.toast({ text: "Серия досмотрена. Войдите в Шикимори, и отмечать буду я", ms: 12000, acts: [{ label: "Как войти", run: show }] });
         return null;
       }
       if (!e) {
         await refreshRate(0);
         const next = (s.rate?.episodes || 0) + 1;
         if (s.rate?.status === "completed" || (s.anime.episodes && next > s.anime.episodes)) return null;
-        ui.toast({ text: `Не вижу номер серии. Отметить ${next}-ю?`, ms: 0, acts: [{ label: "Отметить", main: true, run: () => write("mark", { ep: next, force: true }, () => `Серия ${next} отмечена`) }, { label: "Нет", no: true }] });
+        const { id } = s.anime;
+        ui.toast({ text: `Не вижу номер серии. Отметить ${next}-ю?`, ms: 0, id, acts: [{ label: "Отметить", main: true, run: () => write("mark", { id, ep: next, force: true }, () => `Серия ${next} отмечена`) }, { label: "Нет", no: true }] });
         return null;
       }
       const k = `${s.anime.id}:${e.site || e.ep}`;
       if (handled.has(k)) return null;
       handled.add(k);
       try {
-        await onEpisode(e.site || e.ep, { sure: e.sure, share: m.share });
+        // видео вдвое длиннее серии: возможно, это игровой сериал с тем же названием
+        await onEpisode(e.site || e.ep, { sure: e.sure, long: s.anime.duration > 0 && m.dur > s.anime.duration * 120 + 60 });
       } catch (err) {
         handled.delete(k);
         fail(err);
@@ -501,6 +528,7 @@
     }
     if (m.t === "toggle") act.toggle();
     else if (m.t === "show") show();
+    else if (m.t === "auth" && s.anime) void refreshRate(0);
     else if (m.t === "state") reply({ host, on: allowed(), verdict: s.verdict || "", title: s.anime ? title(s.anime) : "" });
   };
   chrome.runtime.onMessage.addListener(onMessage);
@@ -510,11 +538,6 @@
       if (ch.sites) settings.sites = ch.sites.newValue || {};
       if (allowed()) void scan();
       render();
-    }
-    // вошли или вышли: перечитать карточку
-    if (area === "local" && ch.auth && !!ch.auth.newValue?.user !== !!ch.auth.oldValue?.user && s.anime) {
-      s.at = 0;
-      void refreshRate();
     }
   };
   chrome.storage.onChanged.addListener(onStore);

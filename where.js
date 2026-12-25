@@ -21,14 +21,22 @@ globalThis.ShikiWhere = (() => {
 
   const names = (a) => [a.russian, a.name, a.english, a.licenseNameRu, ...(a.synonyms || [])].filter(Boolean);
   /** Лучшее из найденного: название должно совпасть почти точно, вместе с номером сезона. */
-  const SIDE = /movie|film|фильм|\bova\b|\bова\b|\bоав\b|special|спешл|спецвыпуск|recap|рекап/i;
+  const SIDE = /movie|film|фильм|(?<!\p{L})(?:ova|ова|оав|oad)(?!\p{L})|special|спешл|спецвыпуск|recap|рекап/iu;
+  /** «Кэйон!! (второй сезон) / K-On!!»: номер назван в одной половине, а относится к обеим. */
+  function halves(titles) {
+    const l = titles.flatMap((t) => C.splitTitles(t)).map(C.normTitle).filter(Boolean);
+    const n = l.map(C.nums).find(Boolean);
+    return n ? l.map((g) => (C.nums(g) ? g : `${g} ${n.replace(/,/g, " ")}`)) : l;
+  }
+  // «Токийский гуль √A» и «Токийский гуль» почти одинаковы по буквам, но лишнее слово в хвосте — другой сезон
+  const like = (g, w) => C.similar(g, w) - (g.startsWith(w + " ") || w.startsWith(g + " ") ? 0.2 : 0);
   function best(list, a, wanted = names(a)) {
     const want = wanted.map(C.normTitle).filter(Boolean);
     let top = null;
     for (const x of list) {
-      const got = x.titles.flatMap((t) => C.splitTitles(t)).map(C.normTitle).filter(Boolean);
+      const got = halves(x.titles);
       let s = 0;
-      for (const g of got) for (const w of want) s = Math.max(s, C.similar(g, w));
+      for (const g of got) for (const w of want) s = Math.max(s, like(g, w));
       if (x.year && a.airedOn?.year && Math.abs(x.year - a.airedOn.year) > 1) s -= 0.2;
       // «Ван-Пис: фильм первый» вместо сериала — не то
       if (a.kind) {
@@ -48,9 +56,13 @@ globalThis.ShikiWhere = (() => {
     for (const t of [a.russian, a.name].filter(Boolean)) {
       // знаки в названии поиск на таких сайтах только сбивают
       const story = t.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-      const html = await text(`${origin}/index.php?do=search&subaction=search&story=${q(story)}`);
-      const x = best([...html.matchAll(re)].map(pick), a);
-      if (x) return x;
+      for (const more of ["", "&search_start=2&full_search=0&result_from=11"]) {
+        const html = await text(`${origin}/index.php?do=search&subaction=search${more}&story=${q(story)}`);
+        const got = [...html.matchAll(re)].map(pick);
+        const x = best(got, a);
+        if (x) return x;
+        if (new Set(got.map((y) => y.url)).size < 10) break; // выдача уместилась на одной странице
+      }
     }
     return null;
   }
@@ -106,7 +118,7 @@ globalThis.ShikiWhere = (() => {
       async find(a) {
         // все сезоны на одной странице: ищем первый, а нужный подставляем в адрес
         const season = names(a).map(C.seasonOf).find(Boolean) || +(/ (\d)$/.exec(C.normTitle(a.russian || a.name)) || [])[1] || 1;
-        if (/част|part/i.test(a.russian + a.name)) return null;
+        if (/ часть\d/.test(` ${C.normTitle(a.russian)} ${C.normTitle(a.name)}`)) return null;
         const base = (t) => C.normTitle(t).replace(/ \d+$/, "");
         for (const t of [a.russian, a.name].filter(Boolean)) {
           const html = await text("https://jut.su/anime/", { ajax_load: "yes", start_from_page: "1", show_search: base(t), anime_of_user: "" });

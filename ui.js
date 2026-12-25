@@ -85,6 +85,7 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
 .toast .main{background:light-dark(#fff,#10181c);color:light-dark(#0f4c5c,#8fd6e8);border-color:transparent}.toast .main:hover{background:light-dark(#e4f3f8,#1a262c)}
 .toast [data-k]::after{content:attr(data-k);font-size:12px;line-height:1;font-weight:600;margin-left:9px;padding:3px 6px;border:1px solid color-mix(in srgb,currentColor 45%,transparent);border-radius:5px}.toast [data-k]{display:inline-flex;align-items:center;justify-content:center}
 .toast .time{height:3px;border-radius:2px;background:currentColor;opacity:.6;transform-origin:left;margin:0 -2px -4px}
+.card:focus{outline:none}
 .err{color:var(--hot);font-weight:600}
 .off{display:none!important}
 @media(max-width:460px){.r,.r[data-side=left]{inset:auto 8px 8px;max-width:none;align-items:stretch}.pill{align-self:flex-end}.r[data-side=left] .pill{align-self:flex-start}.r{max-height:calc(100% - 16px)}.card,.toast{width:100%}.head{grid-template-columns:72px minmax(0,1fr);padding:12px}.head img,.head .no{width:72px;height:102px}.body{padding:12px 0 12px 12px}}
@@ -155,8 +156,12 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
         return true;
       }
       if (key !== "Enter") return false;
-      if (f?.localName === "input") return !!this.cardBox.querySelector(".list .it") && (this.cardBox.querySelector(".list .it").click(), true);
-      if (f) return false; // Enter на нашей кнопке нажимает её сам
+      if (f?.localName === "input") {
+        // пока идёт поиск, на экране ещё старый список: выбирать из него нельзя
+        if (!this.act.searching()) this.cardBox.querySelector(".list .it")?.click();
+        return true;
+      }
+      if (f && f.dataset.f !== "card") return false; // Enter на нашей кнопке нажимает её сам
       const yes = toast && this.toasts.querySelector(".main");
       if (!yes) return false;
       yes.click();
@@ -167,6 +172,11 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
       this.pending = null;
       this.showToast();
       t?.acts?.find((a) => a.no)?.run?.();
+    }
+    /** Убрать сообщение без ответа. */
+    drop() {
+      this.pending = null;
+      this.showToast();
     }
     mount() {
       if (!this.host.isConnected) document.documentElement.append(this.host);
@@ -207,13 +217,21 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
         return;
       }
       const f = this.shadow.activeElement;
+      const inside = !!f && this.cardBox.contains(f);
       const key = f?.dataset?.f;
+      const caret = f?.localName === "input" ? [f.selectionStart, f.selectionEnd] : null;
       const pos = [...this.cardBox.querySelectorAll("[data-scroll]")].map((e) => [e.dataset.scroll, e.scrollTop]);
       this.pill.style.display = node ? "none" : "";
       const was = !this.cardBox.classList.contains("off");
       this.cardBox.classList.toggle("off", !node);
+      if (node && !was) this.back = f || document.activeElement;
+      const keys = inside && f.matches(":focus-visible");
       this.cardBox.replaceChildren(...(node ? [node] : []));
-      if (!node) return;
+      if (!node) {
+        // закрыли с клавиатуры — вернуться туда, откуда открывали
+        if (keys && was) (this.back?.isConnected && this.back !== document.body ? this.back : this.pill).focus({ preventScroll: true });
+        return;
+      }
       this.mount();
       if (was) node.style.animation = "none";
       for (const [k, y] of pos) {
@@ -223,15 +241,18 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
       const to = key && this.cardBox.querySelector(`[data-f="${key}"]`);
       if (to) {
         to.focus({ preventScroll: true });
-        if (to.localName === "input") to.setSelectionRange(to.value.length, to.value.length);
-      }
+        if (caret && to.localName === "input") to.setSelectionRange(...caret);
+      } else if (!was || inside) node.focus({ preventScroll: true });
     }
 
     /** Открыли вкладку — поднять её к верху карточки, чтобы содержимое было видно сразу. */
     showTab() {
-      const b = this.cardBox.querySelector(".body");
-      const t = b?.querySelector(".tabs");
-      if (t) b.scrollTo({ top: t.offsetTop - b.offsetTop - 4, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+      const t = this.cardBox.querySelector(".body .tabs");
+      if (!t) return;
+      // в низком окне прокручивается вся карточка, а не её середина
+      const body = t.closest(".body");
+      const b = getComputedStyle(body).overflowY === "visible" ? body.closest(".card") : body;
+      b.scrollTo({ top: t.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop - 4, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
     }
 
     // ---------- сообщения ----------
@@ -272,7 +293,7 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
 
     // ---------- карточка ----------
     shell(kids, label) {
-      return h("div.card", { role: "dialog", "aria-label": label }, kids);
+      return h("div.card", { role: "dialog", "aria-label": label, tabindex: "-1", "data-f": "card", "data-scroll": "card" }, kids);
     }
     closeBtn() {
       return h("button.x", { "aria-label": "Закрыть", "data-f": "x", onclick: () => this.act.close() }, icon("x"));

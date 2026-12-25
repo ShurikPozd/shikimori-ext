@@ -9,6 +9,8 @@ const now = () => Date.now();
 const local = chrome.storage.local;
 const sync = chrome.storage.sync;
 const REDIRECT = chrome.identity.getRedirectURL();
+// ключ входа и Client Secret видны только самому расширению, а не его коду внутри страниц
+void local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
 
 class ApiError extends Error {
   constructor(kind, message) {
@@ -75,7 +77,9 @@ async function tokenRequest(params) {
   const body = new URLSearchParams({ client_id: c.id, ...(c.secret ? { client_secret: c.secret } : {}), ...params });
   const r = await raw(`${BASE}/oauth/token`, { method: "POST", body });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) throw new ApiError(j.error === "invalid_client" ? "client" : "auth", j.error_description || j.error || `Ответ ${r.status}`);
+  // вход считаем потерянным, только если об этом сказал сам Шикимори, а не защита или сбой по дороге
+  const kind = { invalid_client: "client", unauthorized_client: "client", invalid_grant: "auth" }[j.error] || "offline";
+  if (!r.ok || !j.access_token) throw new ApiError(kind, j.error_description || j.error || `Шикимори не ответил на вход (${r.status})`);
   return { access: j.access_token, refresh: j.refresh_token, until: now() + (j.expires_in || 86400) * 1000 };
 }
 async function login(clientId, clientSecret) {
@@ -102,14 +106,14 @@ async function login(clientId, clientSecret) {
   const { currentUser } = await gql("{currentUser{id nickname avatarUrl}}");
   if (!currentUser) throw new ApiError("auth", "Шикимори не узнал вас, попробуйте ещё раз");
   await local.set({ auth: { ...(await getAuth()), user: { id: String(currentUser.id), name: currentUser.nickname, avatar: currentUser.avatarUrl } } });
-  await dropRates();
+  await dropRates(true);
   void flush();
   void refreshBadge();
   return me();
 }
 async function logout() {
-  await local.remove(["auth", "watching"]);
-  await dropRates();
+  await local.remove("auth");
+  await dropRates(true);
   await chrome.action.setBadgeText({ text: "" });
   return me();
 }
@@ -141,7 +145,7 @@ async function authed(must) {
     try {
       a = await refresh(a.access);
     } catch (e) {
-      if (must || e.kind === "offline") throw e;
+      if (must || !["auth", "client"].includes(e.kind)) throw e;
       return null;
     }
   }
@@ -194,10 +198,11 @@ async function prune() {
   const old = keys.filter((k, i) => i >= 900 || now() - all[k].at > 30 * 24 * HOUR);
   if (old.length) await local.remove(old);
 }
-async function dropRates() {
+/** all — вошёл или вышел человек: чужие отметки не должны остаться в кэше. */
+async function dropRates(all) {
   mem.clear();
-  const all = await local.get(null);
-  await local.remove(Object.keys(all).filter((k) => /^c:(fr|sim):/.test(k)));
+  const keys = Object.keys(await local.get(null));
+  await local.remove(keys.filter((k) => /^c:(fr|sim):/.test(k) || (all && (k === "watching" || k.startsWith("r:")))));
 }
 
 // ---------- аниме ----------
@@ -232,7 +237,9 @@ const okId = (id) => {
 /** Сведения и свежая запись из вашего списка одним запросом. */
 async function detail(id) {
   id = okId(id);
-  const auth = await authed(false).catch(() => null);
+  // ключ не обновился из-за сбоя — это не выход: показываем последнее известное
+  let lost = false;
+  const auth = await authed(false).catch(() => ((lost = true), null));
   try {
     const d = await gql(`{animes(ids:"${id}",limit:1){${FULL} ${auth ? RATE : ""}}}`);
     if (!d.animes[0]) throw new ApiError("gone", "На Шикимори такого аниме нет");
@@ -240,14 +247,14 @@ async function detail(id) {
     const rec = { at: now(), v: anime };
     mem.set("a:" + id, rec);
     await local.set({ ["c:a:" + id]: rec });
-    const rate = cleanRate(d.animes[0].userRate);
+    const rate = lost ? (await local.get("r:" + id))["r:" + id] || null : cleanRate(d.animes[0].userRate);
     if (auth) await local.set({ ["r:" + id]: rate });
-    return { anime, rate: await withPending(id, rate), authed: !!auth };
+    return { anime, rate: await withPending(id, rate), authed: !!auth || lost };
   } catch (e) {
     if (e.kind !== "offline") throw e;
     const s = await local.get(["c:a:" + id, "r:" + id]);
     if (!s["c:a:" + id]) throw e;
-    return { anime: s["c:a:" + id].v, rate: await withPending(id, s["r:" + id] || null), authed: !!(await getAuth()), offline: true };
+    return { anime: s["c:a:" + id].v, rate: await withPending(id, s["r:" + id] || null), authed: !!(await getAuth()) && !(await getAuth()).dead, offline: true };
   }
 }
 const info = (id) => cached("a:" + okId(id), 6 * HOUR, async () => (await detail(id)).anime);
@@ -262,7 +269,7 @@ async function franchise(id) {
   const a = await info(id);
   if (!a.franchise) return [];
   return cached("fr:" + a.franchise, 2 * HOUR, async () => {
-    const auth = await authed(false).catch(() => null);
+    const auth = await authed(false);
     const d = await gql(`query($f:String){animes(franchise:$f,limit:50,order:aired_on,kind:"!music,!pv,!cm"){id name russian kind episodes episodesAired status airedOn{year month} poster{mainUrl} ${auth ? RATE : ""}}}`, { f: a.franchise });
     const when = (x) => (x.airedOn?.year || 9999) * 12 + (x.airedOn?.month || 0);
     return d.animes.map((x) => ({ ...shape(x), rate: cleanRate(x.userRate) })).sort((x, y) => when(x) - when(y));
@@ -273,7 +280,7 @@ async function similar(id) {
   return cached("sim:" + id, 6 * HOUR, async () => {
     const ids = (await call(`/api/animes/${id}/similar`)).slice(0, 12).map((x) => okId(x.id));
     if (!ids.length) return [];
-    const auth = await authed(false).catch(() => null);
+    const auth = await authed(false);
     const d = await gql(`{animes(ids:"${ids.join(",")}",limit:12){id name russian kind episodes score status airedOn{year} poster{mainUrl} ${auth ? RATE : ""}}}`);
     const by = new Map(d.animes.map((x) => [String(x.id), { ...shape(x), rate: cleanRate(x.userRate) }]));
     return ids.map((i) => by.get(i)).filter(Boolean);
@@ -283,12 +290,14 @@ async function similar(id) {
 // ---------- запомненные ответы «Это оно?» (общие для ПК и Mac) ----------
 // ключ страницы → [[с какой серии, номер аниме], …]; пустой список — «не аниме»
 const BUCKETS = 8;
-const bucket = (key) => {
+const hash = (key) => {
   let h = 0;
   for (const c of key) h = (h * 31 + c.codePointAt(0)) | 0;
-  return "b" + ((h >>> 0) % BUCKETS);
+  return h >>> 0;
 };
-const short = (key) => key.slice(0, 90);
+const bucket = (key) => "b" + (hash(key) % BUCKETS);
+// у длинных названий сезон стоит в самом конце: просто обрезать нельзя, сезоны слились бы
+const short = (key) => (key.length <= 90 ? key : `${key.slice(0, 80)}~${hash(key).toString(36)}`);
 async function getBind(key) {
   const b = bucket(short(key));
   return (await sync.get(b))[b]?.[short(key)]?.m || null;
@@ -307,18 +316,20 @@ const putBind = (key, m) =>
   }));
 
 // ---------- узнавание ----------
-async function identify({ titles, year, ids, exact }) {
-  const page = { titles, year };
+async function identify({ titles, year, ids, exact, side }) {
+  const page = { titles, year, side };
   // номер прямо на странице надёжнее любых названий, но проверяем: ссылка могла быть из блока «похожее»
+  const found = new Map();
   for (const id of ids || []) {
     try {
       const a = await info(id);
-      if (exact || C.scoreAnime(a, page) >= 0.45 || !titles.length) return { verdict: "sure", list: [{ anime: a, score: 1 }] };
+      const like = C.scoreAnime(a, page);
+      if (like >= 0.45) found.set(a.id, a); // может оказаться ссылкой на соседний сезон: пусть сравнится с остальными
+      if (exact || !titles.length || like >= C.SURE || (like >= 0.45 && C.sameNumbers(a, titles))) return { verdict: "sure", list: [{ anime: a, score: 1 }] };
     } catch (e) {
       if (e.kind !== "gone") throw e;
     }
   }
-  const found = new Map();
   let best = { verdict: "none", list: [] };
   for (const q of titles.slice(0, 4)) {
     for (const a of await search(q)) found.set(a.id, a);
@@ -353,15 +364,15 @@ async function lib({ ep, alias }) {
   const i = ep ? r.eps.findIndex((e) => e.id === ep) : -1;
   const e = r.eps[i];
   const next = e && r.eps.find((x) => x.n === e.n + 1);
-  return { id: okId(r.id), alias: r.alias, ep: Number.isInteger(e?.n) && e.n > 0 ? e.n : null, ed: e?.ed || null, next: next ? `${LIB}/anime/video/episode/${next.id}` : null };
+  return { id: okId(r.id), alias: r.alias, ep: Number.isInteger(e?.n) && e.n > 0 ? e.n : null, odd: !!e && !(Number.isInteger(e.n) && e.n > 0), ed: e?.ed || null, next: next ? `${LIB}/anime/video/episode/${next.id}` : null };
 }
-async function find({ key, titles, year, ids, season, exact }) {
+async function find({ key, titles, year, ids, season, exact, side }) {
   const m = await getBind(key);
   if (m) {
     if (!m.length) return { verdict: "off" };
     return { verdict: "sure", map: m, saved: true, ...(await detail(m[0][1])) };
   }
-  const base = await identify({ titles, year, ids, exact });
+  const base = await identify({ titles, year, ids, exact, side });
   let pick = base;
   // сезон назвал только плеер (все сезоны на одной странице)
   if (season >= 2 && base.verdict === "sure") {
@@ -415,9 +426,14 @@ async function writeRate(id, user, rate, patch) {
   return next;
 }
 const getQueue = async () => (await local.get("queue")).queue || [];
+/** Очередь того, кто сейчас вошёл: чужие отметки ждут своего хозяина. */
+async function myQueue() {
+  const user = (await getAuth())?.user?.id;
+  return user ? (await getQueue()).filter((o) => o.user === user) : [];
+}
 /** Показывать то, что вы уже нажали, даже если Шикимори ещё не ответил. */
 async function withPending(id, rate) {
-  for (const o of await getQueue()) if (o.id === id) rate = { id: rate?.id || "", status: "watching", episodes: 0, score: 0, rewatches: 0, ...rate, ...o.patch, pending: true };
+  for (const o of await myQueue()) if (o.id === id) rate = { id: rate?.id || "", status: "watching", episodes: 0, score: 0, rewatches: 0, ...rate, ...o.patch, pending: true };
   return rate;
 }
 async function note(entry) {
@@ -446,13 +462,13 @@ async function apply(id, plan, meta) {
     const token = rnd(9);
     let rate;
     try {
-      if ((await getQueue()).some((o) => o.id === id)) throw new ApiError("offline"); // сначала уйдёт старое
+      if ((await myQueue()).some((o) => o.id === id)) throw new ApiError("offline"); // сначала уйдёт старое
       rate = await readRate(id, a.user.id);
       const p = plan(anime, rate);
       if (p.act !== "write") return { ...p, rate, anime };
       const next = await writeRate(id, a.user.id, rate, p.patch);
-      await note({ token, at: now(), id, title, poster: anime.poster, prev: rate && only(rate), next: only(next), ...meta });
-      await afterWrite(id, next, anime);
+      await note({ token, user: a.user.id, at: now(), id, title, poster: anime.poster, prev: rate && only(rate), next: only(next), ...meta });
+      await afterWrite(id, next);
       return { act: "write", rate: next, prev: rate, token, anime, finished: next.status === "completed" && rate?.status !== "completed" };
     } catch (e) {
       if (e.kind !== "offline" && e.kind !== "limit") throw e;
@@ -460,18 +476,30 @@ async function apply(id, plan, meta) {
       const p = plan(anime, rate);
       if (p.act !== "write") return { ...p, rate, anime };
       const queue = await getQueue();
-      queue.push({ token, id, at: now(), patch: p.patch, auto: !!meta.auto });
+      queue.push({ token, user: a.user.id, id, at: now(), patch: p.patch, kind: meta.kind, ep: meta.ep, onlyNew: !!meta.onlyNew });
       await local.set({ queue });
-      await note({ token, at: now(), id, title, poster: anime.poster, prev: rate && only(rate), next: { ...only(rate), ...p.patch }, wait: true, ...meta });
-      chrome.alarms.create("flush", { delayInMinutes: 0.5, periodInMinutes: 2 });
+      await note({ token, user: a.user.id, at: now(), id, title, poster: anime.poster, prev: rate && only(rate), next: { ...only(rate), ...p.patch }, wait: true, ...meta });
+      retryLater();
       return { act: "write", queued: true, rate: await withPending(id, rate), prev: rate, token, anime, finished: p.patch.status === "completed" };
     }
   });
 }
-async function afterWrite(id, rate, anime) {
+async function afterWrite(id, rate) {
   await dropRates();
+  // список «Продолжить» устарел; сам он остаётся на случай, если связи нет
+  const { watching: w } = await local.get("watching");
+  if (w) await local.set({ watching: { ...w, at: 0 } });
   if (rate.status === "completed") await forget(id);
   void refreshBadge(true);
+}
+const retryLater = () => chrome.alarms.create("flush", { delayInMinutes: 0.5, periodInMinutes: 2 });
+/** Что из отложенного ещё имеет смысл: за это время запись могли поменять на другом компьютере. */
+async function planLate(op, rate) {
+  if (op.onlyNew && rate) return null;
+  if (op.kind !== "ep") return op.patch;
+  if (rate?.status === "completed") return null;
+  const p = C.planMark(await info(op.id), rate, op.ep, { force: true });
+  return p.act === "write" ? p.patch : null;
 }
 let flushing = false;
 async function flush() {
@@ -479,21 +507,22 @@ async function flush() {
   flushing = true;
   try {
     for (;;) {
-      const op = (await getQueue())[0];
+      const op = (await myQueue())[0];
       if (!op) {
         await chrome.alarms.clear("flush");
         return;
       }
       const a = await getAuth();
       if (!a?.user || a.dead) return;
+      let done = {};
       const stop = await locked(op.id, async () => {
+        if (!(await getQueue()).some((o) => o.token === op.token)) return false; // успели отменить
         try {
           const rate = await readRate(op.id, a.user.id);
-          const patch = { ...op.patch };
-          // пока ждали связи, серии могли отметить на другом компьютере: назад не откатываем
-          if (op.auto && rate && (rate.status === "completed" || (patch.episodes ?? 0) <= rate.episodes)) await patchNote(op.token, { wait: false, skipped: true });
+          const patch = await planLate(op, rate);
+          if (!patch) await patchNote(op.token, { wait: false, skipped: true });
           else {
-            const next = await writeRate(op.id, a.user.id, rate, patch);
+            const next = (done = await writeRate(op.id, a.user.id, rate, patch));
             await patchNote(op.token, { wait: false, next: only(next), prev: rate && only(rate) });
           }
         } catch (e) {
@@ -503,8 +532,8 @@ async function flush() {
         await local.set({ queue: (await getQueue()).filter((o) => o.token !== op.token) });
         return false;
       });
-      if (stop) return;
-      await afterWrite(op.id, {}, null);
+      if (stop) return retryLater();
+      await afterWrite(op.id, done);
     }
   } finally {
     flushing = false;
@@ -513,10 +542,12 @@ async function flush() {
 
 const mark = ({ id, ep, force, auto, where }) => apply(id, (anime, rate) => C.planMark(anime, rate, ep, { force }), { kind: "ep", ep, auto: !!auto, where });
 const STATUSES = ["planned", "watching", "rewatching", "completed", "on_hold", "dropped"];
-const set = ({ id, patch, where }) =>
+/** onlyNew — «В планы» из списков: если аниме уже отмечено, ничего не трогаем. */
+const set = ({ id, patch, where, onlyNew }) =>
   apply(
     id,
     (anime, rate) => {
+      if (onlyNew && rate) return { act: "none", why: "exists" };
       const p = {};
       if (STATUSES.includes(patch.status)) p.status = patch.status;
       if (Number.isInteger(patch.score) && patch.score >= 0 && patch.score <= 10) p.score = patch.score;
@@ -531,14 +562,18 @@ const set = ({ id, patch, where }) =>
       for (const k of Object.keys(p)) if (rate && rate[k] === p[k]) delete p[k];
       return Object.keys(p).length ? { act: "write", patch: p } : { act: "none", why: "same" };
     },
-    { kind: "set", where }
+    { kind: "set", where, onlyNew }
   );
 
 async function undo({ token }) {
-  const { journal = [] } = await local.get("journal");
-  const e = journal.find((x) => x.token === token);
-  if (!e || e.undone) throw new ApiError("bad", "Уже отменено");
-  return locked(e.id, async () => {
+  const read = async () => (await local.get("journal")).journal?.find((x) => x.token === token);
+  const first = await read();
+  if (!first) throw new ApiError("bad", "Этой отметки уже нет в журнале");
+  return locked(first.id, async () => {
+    // пока ждали очереди, отложенная отметка могла уйти и запись журнала обновилась
+    const e = await read();
+    if (!e || e.undone) throw new ApiError("bad", "Уже отменено");
+    if (e.user !== (await getAuth())?.user?.id) throw new ApiError("bad", "Это отметка другого пользователя");
     const queue = await getQueue();
     if (queue.some((o) => o.token === token)) {
       await local.set({ queue: queue.filter((o) => o.token !== token) });
@@ -558,7 +593,7 @@ async function undo({ token }) {
       await local.set({ ["r:" + e.id]: null });
     }
     await patchNote(token, { undone: true });
-    await afterWrite(e.id, rate || {}, null);
+    await afterWrite(e.id, rate || {});
     return { rate };
   });
 }
@@ -566,10 +601,13 @@ async function undo({ token }) {
 // ---------- «Продолжить», новые серии ----------
 async function remember({ id, url, host, next }) {
   id = okId(id);
-  if (!/^https?:/.test(url || "")) return;
+  // обрезанная ссылка ведёт в никуда: слишком длинные не храним
+  const fits = (u) => /^https?:/.test(u || "") && u.length <= 900;
+  if (!fits(url)) return;
+  if (!fits(next)) next = undefined;
   const { last = {} } = await sync.get("last");
   if (last[id]?.u === url && last[id]?.n === next) return;
-  last[id] = { u: url.slice(0, 220), h: String(host).slice(0, 60), ...(next && /^https?:/.test(next) ? { n: next.slice(0, 220) } : {}), at: Math.round(now() / 1000) };
+  last[id] = { u: url, h: String(host).slice(0, 60), ...(next ? { n: next } : {}), at: Math.round(now() / 1000) };
   const ids = Object.keys(last).sort((a, b) => last[b].at - last[a].at);
   while (ids.length > 14 || new TextEncoder().encode(JSON.stringify(last)).length > 7000) delete last[ids.pop()];
   await sync.set({ last });
@@ -629,7 +667,7 @@ async function ending({ id, ep, dur }) {
 
 // ---------- сообщения ----------
 async function me() {
-  const [a, c, s, q] = [await getAuth(), await client(), await settings(), await getQueue()];
+  const [a, c, s, q] = [await getAuth(), await client(), await settings(), await myQueue()];
   return { user: a && !a.dead ? a.user : null, dead: !!a?.dead, clientId: c.id, hasSecret: !!c.secret, redirect: REDIRECT, settings: s, queue: q.length };
 }
 const settings = async () => ({ mode: "auto", sites: {}, ...(await sync.get(["mode", "sites"])) });
@@ -663,6 +701,14 @@ const API = {
   ending,
   remember,
   settings,
+  /** Напоминание «войдите» — не чаще раза в сутки. */
+  nag: async () => {
+    if (now() - ((await local.get("nag")).nag || 0) < 24 * HOUR) return false;
+    await local.set({ nag: now() });
+    return true;
+  },
+  /** Аниме назвали посреди серии: плееры этой вкладки пусть спросят ещё раз. */
+  again: (m, sender) => chrome.tabs.sendMessage(sender.tab.id, { t: "again" }).then(() => null, () => null),
 };
 const POPUP = {
   me,
@@ -674,7 +720,10 @@ const POPUP = {
     const { last = {} } = await sync.get("last");
     return v.map((x) => ({ ...x, fresh: fresh(x), last: last[x.anime.id] || null }));
   },
-  journal: async () => (await local.get("journal")).journal || [],
+  journal: async () => {
+    const user = (await getAuth())?.user?.id;
+    return ((await local.get("journal")).journal || []).filter((e) => e.user === user);
+  },
   mode: async ({ mode }) => (await sync.set({ mode: mode === "ask" ? "ask" : "auto" }), settings()),
   site: setSite,
   flush: async () => (await flush(), me()),
@@ -690,12 +739,18 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   const fn = Object.hasOwn(API, m.t) ? API[m.t] : own && Object.hasOwn(POPUP, m.t) ? POPUP[m.t] : null;
   if (!fn) return;
   Promise.resolve()
-    .then(() => fn(m))
+    .then(() => fn(m, sender))
     .then(
       (v) => reply({ ok: v ?? null }),
       (e) => reply({ err: { kind: e.kind || "bug", message: e.kind ? e.message : "Ошибка расширения: " + e.message } })
     );
   return true;
+});
+
+// вошли или вышли: открытые страницы перечитают карточку
+local.onChanged.addListener(async (ch) => {
+  if (!ch.auth || ch.auth.newValue?.user?.id === ch.auth.oldValue?.user?.id) return;
+  for (const t of await chrome.tabs.query({ url: ["http://*/*", "https://*/*"], discarded: false })) chrome.tabs.sendMessage(t.id, { t: "auth" }, { frameId: 0 }).catch(() => {});
 });
 
 chrome.commands.onCommand.addListener(async (cmd, tab) => {
