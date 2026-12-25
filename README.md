@@ -4,7 +4,7 @@
 
 ## Установка
 1. `chrome://extensions` → «Режим разработчика» → «Загрузить распакованное» → эта папка (на Mac: `~/Extensions/shikimori-ext`).
-2. Значок «Шики рядом» → шаги входа. Приложение на https://shikimori.io/oauth/applications создаётся один раз, адрес возврата `https://djcpfmiiegenkodlcfifkkchngiidoag.chromiumapp.org/`, право `user_rates`. Client ID переедет на второй компьютер сам, если в Chrome включена синхронизация; «Разрешить» нажимается на каждом.
+2. Значок «Шики рядом» → шаги входа. Приложение на https://shikimori.io/oauth/applications создаётся один раз, адрес возврата `https://djcpfmiiegenkodlcfifkkchngiidoag.chromiumapp.org/`, галочка `user_rates`. Client ID переедет на второй компьютер сам, если в Chrome включена синхронизация; Client Secret вставляется и «Разрешить» нажимается на каждом.
 
 Номер расширения постоянный (`key` в манифесте), поэтому адрес возврата на ПК и Mac один. Новая версия на диске подхватывается сама за полминуты после смены `version`.
 

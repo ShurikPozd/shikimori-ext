@@ -162,7 +162,7 @@ try {
   const rate = (a, episodes, x = {}) => { const id = String(++db.seq); db.rates.set(id, { id, user_id: 7, target_id: a, target_type: "Anime", status: "watching", episodes, score: 0, rewatches: 0, ...x }); };
   const fresh = async () => { db.rates.clear(); db.log.length = 0; await ev(sw, "(async()=>{const a=await chrome.storage.local.get(null);await chrome.storage.local.remove(Object.keys(a).filter(k=>/^(c:|r:|journal|queue|watching|nag)/.test(k)));mem.clear()})()"); };
 
-  const pop = async () => { const { targetId } = await b.send("Target.createTarget", { url: `chrome-extension://${id}/popup/popup.html`, newWindow: true, width: 460, height: 640 }); const sid = await find((t) => t.targetId === targetId); await until(() => ev(sid, "!!document.querySelector('section')")); return { sid, close: () => b.send("Target.closeTarget", { targetId }) }; };
+  const pop = async (tail = "") => { const { targetId } = await b.send("Target.createTarget", { url: `chrome-extension://${id}/popup/popup.html${tail}`, newWindow: true, width: tail ? 900 : 460, height: tail ? 860 : 640 }); const sid = await find((t) => t.targetId === targetId); await until(() => ev(sid, "!!document.querySelector('section')")); return { sid, close: () => b.send("Target.closeTarget", { targetId }) }; };
   let p, q, f, t;
   if (PART > 1) await store(user);
   if (PART === 1) {
@@ -180,6 +180,10 @@ try {
 
   console.log("— вход");
   q = await pop();
+  ok("в окошке кнопка к шагам", /Показать шаги/.test(await ev(q.sid, "document.querySelector('.main')?.textContent")));
+  await shot(q.sid, "popup-start");
+  await q.close();
+  q = await pop("?tab");
   ok("шаги входа и адрес возврата видны", await ev(q.sid, `[...document.querySelectorAll('input')].some(i=>i.value==='https://${id}.chromiumapp.org/')`));
   await shot(q.sid, "popup-login");
   const login = await Promise.race([ev(sw, "login('CLIENT').then(m=>m.user?.name,e=>'ошибка: '+e.message)"), sleep(9000).then(() => "не дождался")]);

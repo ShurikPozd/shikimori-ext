@@ -152,6 +152,7 @@ function options() {
   ];
 }
 let typed = {};
+const TAB = location.search === "?tab";
 function login() {
   const m = st.me;
   const field = (v) => {
@@ -168,22 +169,33 @@ function login() {
     st.tab = "go";
     void load(true);
   });
-  const known = !!m.clientId;
-  const steps = h(
-    "ol",
-    null,
-    h("li", null, "Откройте ", h("a", { href: "https://shikimori.io/oauth/applications", target: "_blank", rel: "noopener noreferrer" }, "приложения на Шикимори"), " и создайте новое."),
-    h("li", null, "Название:", field("Shiki Nearby")),
-    h("li", null, "Адрес возврата (Redirect URI):", field(m.redirect)),
-    h("li", null, "Сохраните и вставьте сюда Client ID:", h("div", { style: "margin-top:6px" }, id)),
-    h("li", null, "Нажмите «Войти», а на странице Шикимори «Разрешить».")
-  );
+  const go = h("button.main", { disabled: st.busy, onclick: enter }, st.busy ? "Жду ответа Шикимори…" : "Войти");
+  const title = h("h2", null, m.dead ? "Вход устарел, войдите ещё раз" : "Вход в Шикимори");
+  // всё уже есть: обычный повторный вход
+  if (m.clientId && m.hasSecret && !typed.edit)
+    return [title, h("p", null, "Нажмите «Войти», а на странице Шикимори «Разрешить»."), go, h("button", { onclick: () => ((typed.edit = true), draw()) }, "Изменить Client ID или Secret")];
+  // окошко закрывается, стоит щёлкнуть мимо, а копировать нужно туда и обратно: шаги показываем в обычной вкладке
+  if (!TAB) return [title, h("p", null, "Делается один раз и занимает пару минут. Пароль расширению не нужен."), h("button.main", { onclick: () => (chrome.tabs.create({ url: chrome.runtime.getURL("popup/popup.html?tab") }), close()) }, "Показать шаги")];
+  const app = (t) => h("a", { href: "https://shikimori.io/oauth/applications", target: "_blank", rel: "noopener noreferrer" }, t);
+  const keys = [h("label.f", null, "Client ID", id), h("label.f", null, "Client Secret", secret, h("span.mut", null, "Хранится только на этом компьютере."))];
   return [
-    h("h2", null, m.dead ? "Вход устарел, войдите ещё раз" : "Вход в Шикимори"),
-    known ? h("p", null, "Осталось нажать «Войти», а на странице Шикимори «Разрешить».") : [h("p", null, "Делается один раз. Пароль расширению не нужен."), steps],
-    h("button.main", { disabled: st.busy, onclick: enter }, st.busy ? "Жду ответа Шикимори…" : "Войти"),
-    known ? h("details", null, h("summary", null, "Настройки приложения"), steps) : null,
-    h("details", { open: typed.secret !== undefined }, h("summary", null, "Шикимори требует Client Secret"), h("label.f", null, h("span.mut", null, "Вставьте его сюда. Хранится только на этом компьютере."), secret)),
+    title,
+    m.clientId && !typed.edit
+      ? [h("p", null, "Приложение уже создано. Откройте его на странице ", app("приложений Шикимори"), " и скопируйте оттуда Client Secret."), keys, h("p", null, "Затем нажмите «Войти», а на странице Шикимори «Разрешить».")]
+      : [
+          h("p", null, "Делается один раз. Пароль расширению не нужен."),
+          h(
+            "ol",
+            null,
+            h("li", null, "Откройте ", app("приложения на Шикимори"), " и нажмите «создать» рядом с заголовком."),
+            h("li", null, "Название:", field("Shiki Nearby")),
+            h("li", null, "Redirect URI:", field(m.redirect)),
+            h("li", null, "Поставьте галочку user_rates. Остальные не нужны."),
+            h("li", null, "Нажмите внизу «Создать» и скопируйте сюда со страницы приложения:", h("div.keysin", null, keys)),
+            h("li", null, "Нажмите «Войти», а на странице Шикимори «Разрешить».")
+          ),
+        ],
+    go,
   ];
 }
 function draw() {

@@ -30,7 +30,7 @@ a{color:var(--deep);text-underline-offset:3px}a.t{color:inherit;text-decoration:
 ol{margin:0;padding-left:24px;display:grid;gap:12px}
 input[type=text],input[type=password]{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 12px}
 .copy{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:6px}.copy input{font-size:15px;color:var(--mut)}
-label.f{display:grid;gap:5px}
+label.f{display:grid;gap:5px;font-weight:600}label.f .mut{font-weight:400}.keysin{display:grid;gap:12px;margin-top:10px}
 summary{cursor:pointer;padding:8px 0;color:var(--deep)}details>*+*{margin-top:8px}
 kbd{font:600 14px/1 inherit;font-family:inherit;display:inline-block;padding:5px 8px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;color:var(--ink);background:var(--soft)}
 .keys{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}.keys span{display:flex;gap:5px}
