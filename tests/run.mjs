@@ -49,6 +49,8 @@ const PORT = { v: 0 };
 const pl = (n) => `http://player.test:${PORT.v}/embed/${1049900 + n}/`;
 const PAGES = {
   "/anime/video/episode/a30b494e-6ac7-455d-9dc7-58be991bc6a9": () => page("Псай · Псайрен — смотреть онлайн | AniLiberty", `<h1>Псай</h1><video id="v" src="/ep.webm"></video>`),
+  "/oauth/applications/5/edit": () => page("Shiki Nearby", `<h1>Shiki Nearby</h1><textarea name="oauth_application[redirect_uri]">https://djcpfmiiegenkodlcfifkkchngiidoag.chromiumapp.org/</textarea><div><p>Client ID</p><p>${"CLIENT".padEnd(64, "0")}</p><p>Client Secret</p><p>${"s".repeat(64)}</p></div>`),
+  "/oauth/applications/6/edit": () => page("Чужое", `<h1>Чужое</h1><textarea name="oauth_application[redirect_uri]">https://other.test/</textarea><div><p>Client ID</p><p>${"o".repeat(64)}</p><p>Client Secret</p><p>${"o".repeat(64)}</p></div>`),
   "/animes/64534-koori": () => page("Ледяная стена 2 / Аниме", `<h1>Ледяная стена 2 / Koori no Jouheki 2nd Season</h1><p>Страница Шикимори</p>`),
   // как на AnimeJoy: подменённые буквы, список с адресами плееров, фрейм с другого домена
   "/tv/5633-wall-2.html": () => page("Лeдянaя стeнa (2 сезон) субтитры смотреть аниме онлайн", `<h1>Лeдянaя стeнa (2 ceзoн) [13 из 13]</h1><h2 class="romanji">Kооri nо Jоuheki 2nd Season</h2><iframe allowfullscreen src="${pl(1)}"></iframe><ul>${eps(13, pl)}</ul>`),
@@ -188,15 +190,28 @@ try {
   ok("окошко нужной ширины, вкладки не налезают", wide.body === 440 && wide.w >= 440 && !wide.over, wide);
   await b.send("Target.closeTarget", { targetId: box.targetId }).catch(() => {}); await sleep(300);
   q = await pop();
-  ok("в окошке кнопка к шагам", /Показать шаги/.test(await ev(q.sid, "document.querySelector('.main')?.textContent")));
+  ok("в окошке кнопка входа", /Подключить/.test(await ev(q.sid, "document.querySelector('.main')?.textContent")));
   await shot(q.sid, "popup-start");
   await q.close();
   q = await pop("?tab");
   ok("шаги входа и адрес возврата видны", await ev(q.sid, `[...document.querySelectorAll('input')].some(i=>i.value==='https://${id}.chromiumapp.org/')`));
   await shot(q.sid, "popup-login");
-  const login = await Promise.race([ev(sw, "login('CLIENT').then(m=>m.user?.name,e=>'ошибка: '+e.message)"), sleep(9000).then(() => "не дождался")]);
-  ok("вход через окно Шикимори с PKCE", login === "Тест", login);
   await q.close();
+  p = await open("/oauth/applications/6/edit", { host: "shikimori.test" }); await sleep(1500);
+  ok("чужое приложение не трогает", !(await toast(p.sid)), await toast(p.sid));
+  await p.close();
+  p = await open("/oauth/applications/5/edit", { host: "shikimori.test" });
+  await until(() => toast(p.sid));
+  ok("на странице приложения предлагает подключиться", /Подключить/.test(await toast(p.sid)), await toast(p.sid));
+  await shot(p.sid, "connect");
+  await press(p.sid, "Подключить");
+  await until(async () => /Готово/.test(await toast(p.sid)), 12000);
+  const login = /Готово, (.+?)!/.exec((await toast(p.sid)) || "")?.[1];
+  ok("вход одной кнопкой через окно Шикимори с PKCE", login === "Тест", await toast(p.sid));
+  await shot(p.sid, "connect-done");
+  t = await ev(sw, "Promise.all([sync.get(null),local.get('clientSecret')]).then(([s,l])=>({id:s.clientId?.length,url:s.appUrl,leak:JSON.stringify(s).includes('ssss'),secret:l.clientSecret?.length}))");
+  ok("секрет только на этом компьютере", t.id === 64 && t.secret === 64 && !t.leak && /applications\/5\/edit$/.test(t.url), t);
+  await p.close();
   if (login !== "Тест") await store(user);
 
   console.log("— отметка сама");

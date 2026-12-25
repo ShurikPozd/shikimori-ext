@@ -138,7 +138,7 @@ function options() {
   const s = st.me.settings;
   const off = Object.entries(s.sites).filter(([, v]) => v === false);
   return [
-    st.page ? toggle(`Работать на ${st.page.host}`, "", s.sites[st.page.host] ?? st.page.on, (on) => run(async () => (st.me.settings = await ask("site", { host: st.page.host, on })))) : null,
+    st.page ? toggle("Узнавать аниме на открытом сайте", (s.sites[st.page.host] ?? st.page.on) ? st.page.host : `${st.page.host}: сейчас выключено, кнопка здесь не появится`, s.sites[st.page.host] ?? st.page.on, (on) => run(async () => (st.me.settings = await ask("site", { host: st.page.host, on })))) : null,
     toggle("Отмечать серии без вопросов", "Если выключить, спрошу после каждой серии", s.mode === "auto", (on) => run(async () => (st.me.settings = await ask("mode", { mode: on ? "auto" : "ask" })))),
     off.length
       ? h("details", null, h("summary", null, `Выключено на сайтах: ${off.length}`), off.map(([host]) => h("div.set", null, h("span", null, host), h("button", { onclick: () => run(async () => (st.me.settings = await ask("site", { host, on: null }))) }, "Включить"))))
@@ -176,27 +176,31 @@ function login() {
   if (m.clientId && m.hasSecret && !typed.edit)
     return [title, h("p", null, "Нажмите «Войти», а на странице Шикимори «Разрешить»."), go, h("button", { onclick: () => ((typed.edit = true), draw()) }, "Изменить Client ID или Secret")];
   // окошко закрывается, стоит щёлкнуть мимо, а копировать нужно туда и обратно: шаги показываем в обычной вкладке
-  if (!TAB) return [title, h("p", null, "Делается один раз и занимает пару минут. Пароль расширению не нужен."), h("button.main", { onclick: () => (chrome.tabs.create({ url: chrome.runtime.getURL("popup/popup.html?tab") }), close()) }, "Показать шаги")];
+  const tab = (url) => () => (chrome.tabs.create({ url }), close());
+  if (!TAB)
+    return [
+      title,
+      h("p", null, "Откроется страница Шикимори. Нажмите на ней «Подключить», а в новом окне «Разрешить». Пароль расширению не нужен."),
+      h("button.main", { onclick: tab(m.appUrl) }, "Подключить"),
+      h("button", { onclick: tab(chrome.runtime.getURL("popup/popup.html?tab")) }, "Нужен другой аккаунт"),
+    ];
   const app = (t) => h("a", { href: "https://shikimori.io/oauth/applications", target: "_blank", rel: "noopener noreferrer" }, t);
   const keys = [h("label.f", null, "Client ID", id), h("label.f", null, "Client Secret", secret, h("span.mut", null, "Хранится только на этом компьютере."))];
+  const manual = h("details", null, h("summary", null, "Ввести ключи вручную"), h("div.keysin", null, keys, go));
+  manual.open = !!typed.edit || typed.id !== undefined || typed.secret !== undefined;
   return [
     title,
-    m.clientId && !typed.edit
-      ? [h("p", null, "Приложение уже создано. Откройте его на странице ", app("приложений Шикимори"), " и скопируйте оттуда Client Secret."), keys, h("p", null, "Затем нажмите «Войти», а на странице Шикимори «Разрешить».")]
-      : [
-          h("p", null, "Делается один раз. Пароль расширению не нужен."),
-          h(
-            "ol",
-            null,
-            h("li", null, "Откройте ", app("приложения на Шикимори"), " и нажмите «создать» рядом с заголовком."),
-            h("li", null, "Название:", field("Shiki Nearby")),
-            h("li", null, "Redirect URI:", field(m.redirect)),
-            h("li", null, "Поставьте галочку user_rates. Остальные не нужны."),
-            h("li", null, "Нажмите внизу «Создать» и скопируйте сюда со страницы приложения:", h("div.keysin", null, keys)),
-            h("li", null, "Нажмите «Войти», а на странице Шикимори «Разрешить».")
-          ),
-        ],
-    go,
+    h("p", null, "Для своего аккаунта нужно один раз создать приложение на Шикимори. Пароль расширению не нужен."),
+    h(
+      "ol",
+      null,
+      h("li", null, "Откройте ", app("приложения на Шикимори"), " и нажмите «создать» рядом с заголовком."),
+      h("li", null, "Название:", field("Shiki Nearby")),
+      h("li", null, "Redirect URI:", field(m.redirect)),
+      h("li", null, "Поставьте галочку user_rates. Остальные не нужны."),
+      h("li", null, "Нажмите внизу «Создать». В углу страницы появится сообщение расширения: нажмите «Подключить», а в новом окне «Разрешить».")
+    ),
+    manual,
   ];
 }
 function draw() {

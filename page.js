@@ -343,6 +343,7 @@
   }
   /** Перечитать страницу. Возвращает обещание с готовым ответом. */
   function scan() {
+    void offerConnect();
     if (!allowed()) {
       // на Шикимори ушли со страницы аниме: кнопка от прошлого не нужна
       if (page && !open) {
@@ -398,6 +399,38 @@
       }
       render();
     })());
+  }
+  // ---------- вход одной кнопкой ----------
+  /** Страница нашего приложения на Шикимори → ключи с неё. Чужие приложения не трогаем: у них другой адрес возврата. */
+  function appKeys() {
+    if (!/^(www\.)?shikimori\.\w+$/.test(location.hostname) || !/^\/oauth\/applications\/\d+(\/edit)?$/.test(location.pathname)) return null;
+    if (document.querySelector('[name="oauth_application[redirect_uri]"]')?.value.trim() !== `https://${chrome.runtime.id}.chromiumapp.org/`) return null;
+    const p = [...document.querySelectorAll("p")].map((e) => e.textContent.trim());
+    const after = (label) => p[p.indexOf(label) + 1] || "";
+    const keys = { clientId: after("Client ID"), secret: after("Client Secret") };
+    return p.includes("Client ID") && p.includes("Client Secret") && Object.values(keys).every((k) => /^[\w-]{40,90}$/.test(k)) ? keys : null;
+  }
+  let offered = "";
+  async function offerConnect() {
+    const keys = appKeys();
+    if (!keys) {
+      offered = "";
+      if (ui.pending?.connect) ui.drop();
+      return;
+    }
+    if (offered === location.pathname) return;
+    offered = location.pathname;
+    if (await ask("connected", { clientId: keys.clientId }).catch(() => true)) return ui.toast({ text: "Расширение «Шики рядом» уже подключено на этом компьютере", ms: 8000, connect: true });
+    const go = async () => {
+      ui.toast({ text: "Открываю окно Шикимори. Нажмите в нём «Разрешить»", ms: 0, connect: true });
+      try {
+        const name = await ask("connect", appKeys() || keys);
+        ui.toast({ text: `Готово, ${name}! Теперь серии отмечаются сами`, ms: 15000, connect: true });
+      } catch (e) {
+        ui.toast({ text: e.message, ms: 0, connect: true, acts: [{ label: "Ещё раз", main: true, run: go }, { label: "Закрыть", no: true }] });
+      }
+    };
+    ui.toast({ text: "Подключить «Шики рядом» к вашему списку на этом компьютере?", ms: 0, connect: true, acts: [{ label: "Подключить", main: true, run: go }, { label: "Нет", no: true }] });
   }
   /** На самом Шикимори узнавать нечего: номер в адресе, карточка нужна ради «Где смотреть». */
   function scanShiki(id) {

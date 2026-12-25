@@ -2,6 +2,8 @@
 importScripts("core.js", "where.js");
 const C = globalThis.ShikiCore;
 const BASE = "https://shikimori.io";
+// приложение владельца расширения: ключи с этой страницы берутся только по щелчку «Подключить»
+const MY_APP = `${BASE}/oauth/applications/2827/edit`;
 const ANISKIP = "https://api.aniskip.com";
 const APP = "Shiki Nearby";
 const HOUR = 3600e3;
@@ -667,8 +669,8 @@ async function ending({ id, ep, dur }) {
 
 // ---------- сообщения ----------
 async function me() {
-  const [a, c, s, q] = [await getAuth(), await client(), await settings(), await myQueue()];
-  return { user: a && !a.dead ? a.user : null, dead: !!a?.dead, clientId: c.id, hasSecret: !!c.secret, redirect: REDIRECT, settings: s, queue: q.length };
+  const [a, c, s, q, { appUrl = MY_APP }] = [await getAuth(), await client(), await settings(), await myQueue(), await sync.get("appUrl")];
+  return { user: a && !a.dead ? a.user : null, dead: !!a?.dead, clientId: c.id, hasSecret: !!c.secret, redirect: REDIRECT, appUrl, settings: s, queue: q.length };
 }
 const settings = async () => ({ mode: "auto", sites: {}, ...(await sync.get(["mode", "sites"])) });
 async function setSite({ host, on }) {
@@ -706,6 +708,19 @@ const API = {
     if (now() - ((await local.get("nag")).nag || 0) < 24 * HOUR) return false;
     await local.set({ nag: now() });
     return true;
+  },
+  /** Страница приложения на Шикимори: подключено ли уже именно оно. */
+  connected: async ({ clientId }) => {
+    const a = await getAuth();
+    return !!a?.user && !a.dead && (await client()).id === clientId;
+  },
+  /** Человек нажал «Подключить» на странице своего приложения. */
+  connect: async ({ clientId, secret }, sender) => {
+    const url = new URL(sender.url);
+    if (sender.frameId !== 0 || url.origin !== BASE || !/^\/oauth\/applications\/\d+(\/edit)?$/.test(url.pathname)) throw new ApiError("bad", "Подключиться можно только со страницы приложения на Шикимори");
+    const { user } = await login(clientId, secret);
+    await sync.set({ appUrl: url.origin + url.pathname });
+    return user.name;
   },
   /** Аниме назвали посреди серии: плееры этой вкладки пусть спросят ещё раз. */
   again: (m, sender) => chrome.tabs.sendMessage(sender.tab.id, { t: "again" }).then(() => null, () => null),
