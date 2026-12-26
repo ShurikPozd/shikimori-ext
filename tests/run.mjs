@@ -27,11 +27,12 @@ const ONLINE = !!process.env.SHIKI_ONLINE;
 if (OUT) mkdirSync(OUT, { recursive: true });
 const { db, api, rateOf } = shikimori();
 if (ONLINE) {
-  const P = { 64534: "", 60000: "" };
-  const r = await fetch("https://shikimori.io/api/graphql", { method: "POST", headers: { "content-type": "application/json", "user-agent": "Shiki Nearby" }, body: JSON.stringify({ query: `{animes(ids:"64534,16498,25777,35760,38524,52991,57334,33352",limit:10){id poster{mainUrl}}}` }) }).then((x) => x.json()).catch(() => null);
-  const by = Object.fromEntries((r?.data?.animes || []).map((a) => [a.id, a.poster.mainUrl]));
-  const spare = [by[57334], by[52991], by[33352]];
-  for (const a of ANIMES) a.poster.mainUrl = by[a.id] || spare[Number(a.id) % 3] || "";
+  // у части аниме на стенде выдуманные номера: обложку берём у настоящего, а не чужую
+  const REAL = { 60000: 60852, 70001: 120, 70002: 38680, 80001: 63098, 90001: 32281 };
+  const ids = ANIMES.map((a) => REAL[a.id] || a.id);
+  const r = await fetch("https://shikimori.io/api/graphql", { method: "POST", headers: { "content-type": "application/json", "user-agent": "Shiki Nearby" }, body: JSON.stringify({ query: `{animes(ids:"${ids}",limit:50){id poster{mainUrl}}}` }) }).then((x) => x.json()).catch(() => null);
+  const by = Object.fromEntries((r?.data?.animes || []).map((a) => [a.id, a.poster?.mainUrl]));
+  for (const a of ANIMES) a.poster.mainUrl = by[REAL[a.id] || a.id] || "";
 }
 
 // тишина нужной длины: плееру хватает
