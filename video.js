@@ -97,7 +97,9 @@
   // на паузе часы стоят
   document.addEventListener("pause", (e) => e.target === watched && cur && (cur.real = null), { capture: true, signal: ctl.signal });
 
-  // после щелчка по плееру клавиши достаются ему: Esc и Enter передаём странице
+  // после щелчка по плееру клавиши достаются ему: Esc, Enter и клавиши карточки передаём странице
+  if (!top)
+    addEventListener("keydown", (e) => D.isHotkey(e) && !/^(input|textarea|select)$/.test(e.target?.localName) && void send({ k: "hot" }), { capture: true, signal: ctl.signal });
   if (!top)
     addEventListener(
       "keydown",

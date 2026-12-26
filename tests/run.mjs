@@ -237,6 +237,7 @@ try {
   const spot = await ui(p.sid, "(()=>{const b=vis('.toast').getBoundingClientRect();return {x:b.left+20,y:b.top+20}})()");
   const strip = () => ui(p.sid, "(vis('.toast .time')?.getAnimations()[0]?.currentTime ?? -1)");
   const mouse = (x, y) => b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, p.sid);
+  await until(async () => (await strip()) > 500);
   await mouse(spot.x, spot.y); await sleep(200);
   const t1 = await strip(); await sleep(1000); const t2 = await strip();
   await mouse(5, 5); await sleep(400); const t3 = await strip();
@@ -272,6 +273,12 @@ try {
   const had = await said(/5/); await key(p.sid, "Enter"); await sleep(500);
   ok("после «+1» мышью Enter закрывает сообщение, а не отмечает ещё раз", had && !(await toast(p.sid)) && rateOf(64534).episodes === 5, [had, await toast(p.sid), rateOf(64534)]);
   await key(p.sid, "Escape");
+  // Mac, «Русская — ПК»: Option+Shift+A даёт «d», Chrome команду не узнаёт, и нажатие приходит на страницу
+  const hot = async (sid) => { for (const type of ["rawKeyDown", "keyUp"]) await b.send("Input.dispatchKeyEvent", { type, key: "d", code: "KeyA", windowsVirtualKeyCode: 68, modifiers: 9 }, sid); await sleep(450); return ui(p.sid, "!!vis('.card')"); };
+  const keys = (k) => ev(sw, `chrome.commands.getAll=async()=>[{name:'toggle-card',shortcut:'${k}'}],1`);
+  await keys("⌥⇧D"); t = [await hot(p.sid)];
+  await keys("⌥⇧A"); t.push(await hot(p.sid), await hot(f), await hot(f), await hot(p.sid));
+  ok("клавиши карточки работают в русской раскладке: на странице и в плеере; переназначенные не перехватываются", t.join() === "false,true,false,true,false", t);
   const two = await Promise.all([1, 2].map(() => ev(sw, "mark({id:'64534',ep:6,auto:true}).then(r=>r.act+(r.why||''))")));
   ok("две вкладки — одна запись", two.sort().join() === "noneseen,write" && db.log.filter((x) => /"episodes":"6"/.test(x)).length === 1, two);
 

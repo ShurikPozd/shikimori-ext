@@ -721,6 +721,11 @@ async function setSite({ host, on }) {
 }
 const API = {
   find,
+  /** Клавиши карточки не переназначены? Тогда страница вправе узнать их сама. */
+  hotkey: async () => {
+    const k = (await chrome.commands.getAll()).find((c) => c.name === "toggle-card")?.shortcut || "";
+    return /^((Alt|Option|⌥)\+?(Shift|⇧)\+?|⇧\+?⌥\+?)A$/.test(k);
+  },
   lib,
   where: async ({ id, n }) => {
     n = Number(n);

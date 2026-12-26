@@ -502,6 +502,7 @@
   const gapText = (from, to) => (from ? `В списке ${eps(from)}, а досмотрели ${to}-ю. Отметить всё между ними?` : `Досмотрели ${to}-ю серию, а в списке пока пусто. Отметить с 1-й по ${to}-ю?`);
 
   async function onFrame(m) {
+    if (m.k === "hot") return hot(), null;
     if (m.k === "key") return ui.key({ key: m.key }), null;
     if (!allowed() || D.shikiId()) return null; // на Шикимори играют только трейлеры
     player = m.player || null; // другой плеер на той же странице: номер от прежнего уже не годится
@@ -560,7 +561,7 @@
       onFrame(m).then(reply, () => reply(null));
       return true;
     }
-    if (m.t === "toggle") act.toggle();
+    if (m.t === "toggle") flip();
     else if (m.t === "show") show();
     else if (m.t === "auth" && s.anime) void refreshRate(0);
     else if (m.t === "state") reply({ host, id: s.anime?.id, on: allowed(), verdict: s.verdict || "", title: s.anime ? title(s.anime) : "", poster: s.anime?.poster });
@@ -598,6 +599,16 @@
   const typing = (e) => /^(input|textarea|select)$/.test(e?.localName) || e?.isContentEditable;
   // кнопку сайта нажали мышью, и фокус остался на ней: Enter тогда относится к нашему сообщению, а не к этой кнопке
   let mouse = false;
+  // На Mac Chrome узнаёт клавиши по напечатанному знаку: в раскладке «Русская — ПК» Option+Shift+A даёт «d», и команда не срабатывает.
+  // Тогда нажатие доходит до страницы, и узнаём его по самой клавише
+  let flipped = -1e9;
+  function flip() {
+    if (performance.now() - flipped < 300) return;
+    flipped = performance.now();
+    act.toggle();
+  }
+  const hot = async () => (await ask("hotkey").catch(() => false)) && flip();
+  addEventListener("keydown", (e) => D.isHotkey(e) && !typing(e.composedPath()[0]) && void hot(), later({ capture: true }));
   addEventListener("pointerdown", () => (mouse = true), later({ capture: true, passive: true }));
   addEventListener(
     "keydown",

@@ -264,5 +264,8 @@
     return { key: `${host.replace(/^www\./, "")}|${own ? own.ep || own.alias : main}`, lib: own, titles, get year() { return year(); }, side, ids: id, season: named, strong: HOST.test(host) || id.length > 0 };
   }
 
-  globalThis.ShikiDetect = { shikiId, page, season, episode, fromPlayer, activeEpisode, episodeBySrc, players, onClick, nextLink, offByDefault, big };
+  /** Клавиши карточки по самой клавише, а не по букве: в разных раскладках буква разная. */
+  const isHotkey = (e) => e.isTrusted && e.code === "KeyA" && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.repeat;
+
+  globalThis.ShikiDetect = { isHotkey, shikiId, page, season, episode, fromPlayer, activeEpisode, episodeBySrc, players, onClick, nextLink, offByDefault, big };
 })();
