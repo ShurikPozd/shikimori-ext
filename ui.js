@@ -79,13 +79,13 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
 .about{white-space:pre-line}
 .rate{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.rate button{padding:0;font-weight:600}.rate [aria-pressed=true]{background:var(--deep);color:var(--on);border-color:var(--deep)}
 .fin{background:var(--sky);border-radius:12px;padding:14px;display:grid;gap:12px}.fin b{font-size:18px}
-.toast{position:relative;padding:12px 14px;width:420px;flex:none;max-width:100%;display:grid;gap:10px;background:light-dark(#0f4c5c,#8fd6e8);color:light-dark(#fff,#10181c)}
+.toast{position:relative;overflow:clip;padding:12px 14px;width:420px;flex:none;max-width:100%;display:grid;gap:10px;background:light-dark(#0f4c5c,#8fd6e8);color:light-dark(#fff,#10181c)}
 .toast .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.toast p{margin:0;flex:1 1 180px;overflow-wrap:anywhere}
 .toast .acts{display:flex;gap:8px;flex-wrap:wrap}.toast button{border-color:color-mix(in srgb,currentColor 45%,transparent);font-weight:600}.toast button:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
 .toast .main{background:light-dark(#fff,#10181c);color:light-dark(#0f4c5c,#8fd6e8);border-color:transparent}.toast .main:hover{background:light-dark(#e4f3f8,#1a262c)}
 .toast [data-k]::after{content:attr(data-k);font-size:12px;line-height:1;font-weight:600;margin-left:9px;padding:3px 6px;border:1px solid color-mix(in srgb,currentColor 45%,transparent);border-radius:5px}.toast [data-k]{display:inline-flex;align-items:center;justify-content:center}
 .toast .x{right:6px;top:5px;width:36px;min-height:36px;border-color:transparent}.toast:has(.x) .row{padding-right:32px}.toast:has(.acts button) .x{top:16px}
-.toast .time{height:3px;border-radius:2px;background:currentColor;opacity:.6;transform-origin:left;margin:0 -2px -4px}
+.toast .time{position:absolute;inset:auto 0 0;height:4px;background:currentColor;opacity:.5;transform-origin:left}
 .card:focus{outline:none}
 .err{color:var(--hot);font-weight:600}
 .off{display:none!important}
@@ -143,14 +143,16 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
         e.preventDefault();
         act.open(a.href);
       });
+      this.root.addEventListener("pointerdown", () => (this.mouse = true));
       // буквы и пробел в поле поиска не должны управлять плеером сайта
       for (const n of ["keydown", "keyup", "keypress"])
         this.root.addEventListener(n, (e) => {
+          if (e.key === "Tab") this.mouse = false;
           if (n === "keydown" && this.key(e)) e.preventDefault();
           e.stopPropagation();
         });
     }
-    /** Esc закрывает, Enter подтверждает. true — клавиша пригодилась нам, сайту её не отдаём. */
+    /** Esc закрывает; Enter подтверждает вопрос, а сообщение без вопроса закрывает. true — клавиша пригодилась нам, сайту её не отдаём. */
     key({ key, repeat, isComposing, ctrlKey, altKey, metaKey, shiftKey } = {}) {
       if (repeat || isComposing || ctrlKey || altKey || metaKey || shiftKey || document.fullscreenElement) return false;
       const f = this.shadow.activeElement;
@@ -169,10 +171,12 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
         if (!this.act.searching()) this.cardBox.querySelector(".list .it")?.click();
         return true;
       }
-      if (f && f.dataset.f !== "card") return false; // Enter на нашей кнопке нажимает её сам
-      const yes = toast && this.toasts.querySelector(".main");
-      if (!yes) return false;
-      yes.click();
+      // Enter на нашей кнопке нажимает её сам. Но если кнопку нажали мышью, Enter относится к сообщению: иначе «+1» сработает второй раз
+      if (f && f.dataset.f !== "card" && !(toast && this.mouse)) return false;
+      if (!toast || this.listOpen()) return false;
+      const yes = this.toasts.querySelector(".main");
+      if (yes) yes.click();
+      else this.dismiss();
       return true;
     }
     dismiss() {
@@ -304,7 +308,7 @@ a.t{color:inherit;text-decoration:none}a.t:hover b{text-decoration:underline}
         { onmouseenter: pause, onmouseleave: run },
         h("div.row", null, h("p", null, t.text), h("div.acts", null, ...(t.acts || []).map((a) => h(a.main ? "button.main" : "button", { "data-k": a.main ? "Enter" : a.no ? "Esc" : null, onclick: () => (done(), a.run?.()) }, a.label)))),
         // где есть «Нет» или «Закрыть», крестик лишний
-        t.acts?.some((a) => a.no) ? null : h("button.x", { "aria-label": "Закрыть сообщение", title: "Закрыть (Esc)", onclick: () => this.dismiss() }, icon("x")),
+        t.acts?.some((a) => a.no) ? null : h("button.x", { "aria-label": "Закрыть сообщение", title: "Закрыть (Enter или Esc)", onclick: () => this.dismiss() }, icon("x")),
         strip
       );
       this.toasts.replaceChildren(box);

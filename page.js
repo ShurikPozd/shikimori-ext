@@ -596,13 +596,17 @@
   }
   // наши клавиши: только когда открыто что-то наше и человек не печатает на сайте
   const typing = (e) => /^(input|textarea|select)$/.test(e?.localName) || e?.isContentEditable;
+  // кнопку сайта нажали мышью, и фокус остался на ней: Enter тогда относится к нашему сообщению, а не к этой кнопке
+  let mouse = false;
+  addEventListener("pointerdown", () => (mouse = true), later({ capture: true, passive: true }));
   addEventListener(
     "keydown",
     (e) => {
+      if (/^(Tab|Arrow)/.test(e.key)) mouse = false;
       if (!e.isTrusted || (e.key !== "Escape" && e.key !== "Enter")) return;
       const t = e.composedPath()[0];
       if (e.composedPath().includes(ui.host)) return; // внутри карточки разберётся она сама
-      if (typing(t) || (e.key === "Enter" && t?.closest?.("a,button,[role=button]"))) return;
+      if (typing(t) || (e.key === "Enter" && !mouse && t?.closest?.("a,button,[role=button]"))) return;
       if (!ui.key(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();

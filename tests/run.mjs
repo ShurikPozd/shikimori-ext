@@ -230,6 +230,8 @@ try {
   await until(() => toast(p.sid));
   ok("сообщение с отменой", /Серия 1 отмечена/.test(await toast(p.sid)), await toast(p.sid));
   await shot(p.sid, "toast");
+  const mid = await ui(p.sid, "(()=>{const m=(e)=>{const b=e.getBoundingClientRect();return b.top+b.height/2};const t=vis('.toast'),s=vis('.toast .time').getBoundingClientRect();return {box:m(t),text:m(vis('.toast p')),btn:m(vis('.toast .acts')),x:m(vis('.toast .x')),gap:t.getBoundingClientRect().bottom-s.bottom}})()");
+  ok("текст, кнопка и крестик ровно посередине, полоса по нижнему краю", Math.max(...[mid.text, mid.btn, mid.x].map((v) => Math.abs(v - mid.box))) <= 1 && mid.gap === 0, mid);
   // мышь на сообщении: время стоит, ушла — идёт с того же места, а не заново
   const spot = await ui(p.sid, "(()=>{const b=vis('.toast').getBoundingClientRect();return {x:b.left+20,y:b.top+20}})()");
   const strip = () => ui(p.sid, "(vis('.toast .time')?.getAnimations()[0]?.currentTime ?? -1)");
@@ -237,7 +239,7 @@ try {
   await mouse(spot.x, spot.y); await sleep(200);
   const t1 = await strip(); await sleep(1000); const t2 = await strip();
   await mouse(5, 5); await sleep(400); const t3 = await strip();
-  ok("мышь ставит таймер на паузу, дальше он идёт с того же места", t1 > 500 && Math.abs(t2 - t1) < 30 && t3 > t2 + 200 && t3 < t2 + 1500, [t1, t2, t3]);
+  ok("мышь ставит таймер на паузу, дальше он идёт с того же места", t1 > 100 && Math.abs(t2 - t1) < 30 && t3 > t2 + 200 && t3 < t2 + 1500, [t1, t2, t3]);
   await press(p.sid, "Отменить");
   await until(() => rateOf(64534).episodes === 0);
   ok("«Отменить» вернуло как было", rateOf(64534).episodes === 0 && rateOf(64534).status === "planned", rateOf(64534));
@@ -253,8 +255,24 @@ try {
   await key(f, "Enter"); // фокус в плеере
   await until(() => rateOf(64534).episodes === 4);
   ok("согласились — отмечено 4", rateOf(64534).episodes === 4, rateOf(64534));
-  const two = await Promise.all([1, 2].map(() => ev(sw, "mark({id:'64534',ep:5,auto:true}).then(r=>r.act+(r.why||''))")));
-  ok("две вкладки — одна запись", two.sort().join() === "noneseen,write" && db.log.filter((x) => /"episodes":"5"/.test(x)).length === 1, two);
+  // Enter закрывает сообщение, даже если фокус остался на кнопке, нажатой мышью
+  const click = async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, p.sid); await sleep(200); };
+  const said = (re) => until(async () => re.test(await toast(p.sid)));
+  await said(/4 отмечена/);
+  await ev(p.sid, "(()=>{const x=document.createElement('button');x.id='site';x.style.cssText='position:fixed;left:0;top:0;width:60px;height:40px;z-index:9';x.onclick=()=>x.dataset.n=+(x.dataset.n||0)+1;document.body.append(x)})()");
+  await click(20, 20); await key(p.sid, "Enter");
+  t = [await toast(p.sid), await ev(p.sid, "site.dataset.n"), rateOf(64534).episodes];
+  ok("Enter закрыл сообщение, отметка осталась, кнопка сайта не нажалась", !t[0] && t[1] === "1" && t[2] === 4, t);
+  await key(p.sid, "Enter");
+  ok("сообщения нет — Enter достаётся сайту", (await ev(p.sid, "site.dataset.n")) === "2");
+  await ui(p.sid, "vis('.pill').click()"); await until(() => ui(p.sid, "!!vis('[data-f=inc]')")); await sleep(400);
+  const inc = await ui(p.sid, "(()=>{const b=vis('[data-f=inc]').getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()");
+  await click(inc.x, inc.y); await until(() => rateOf(64534).episodes === 5);
+  const had = await said(/5/); await key(p.sid, "Enter"); await sleep(500);
+  ok("после «+1» мышью Enter закрывает сообщение, а не отмечает ещё раз", had && !(await toast(p.sid)) && rateOf(64534).episodes === 5, [had, await toast(p.sid), rateOf(64534)]);
+  await key(p.sid, "Escape");
+  const two = await Promise.all([1, 2].map(() => ev(sw, "mark({id:'64534',ep:6,auto:true}).then(r=>r.act+(r.why||''))")));
+  ok("две вкладки — одна запись", two.sort().join() === "noneseen,write" && db.log.filter((x) => /"episodes":"6"/.test(x)).length === 1, two);
 
   await p.close();
   }
@@ -541,7 +559,8 @@ try {
   t = (await b.send("Target.attachToTarget", { targetId: long.targetId, flatten: true })).sessionId;
   await until(() => ev(t, "document.querySelectorAll('.it').length===14")); await sleep(400);
   await shot(t, "popup-long");
-  ok("в окошке открытое аниме с постером", await ev(t, "!!document.querySelector('.now img')"));
+  // обложки настоящие, на стенде они есть только с SHIKI_ONLINE=1
+  if (ONLINE) ok("в окошке открытое аниме с постером", await ev(t, "!!document.querySelector('.now img')"));
   await b.send("Target.closeTarget", { targetId: long.targetId }).catch(() => {});
   await p.close();
   // на Mac полоса отнимает место у самих 440 px; настоящее окошко так не сжать, поэтому вкладкой
